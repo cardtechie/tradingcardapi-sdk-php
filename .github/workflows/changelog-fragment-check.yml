@@ -8,7 +8,6 @@ name: Changelog Fragment Check
 # (e.g. release/collation PRs that remove fragments rather than adding one).
 on:
   pull_request:
-    branches: [main, develop]
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
