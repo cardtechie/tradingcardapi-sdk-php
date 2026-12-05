@@ -15,8 +15,12 @@ concurrency:
   group: build-release-${{ github.ref }}
   cancel-in-progress: false
 
+# Read-only by default (#425). Only the publish job, which runs no
+# repository script, is granted contents: write. The version job and the
+# called test workflow run repository scripts, so they inherit this read-only
+# default and never see a write-scoped GITHUB_TOKEN.
 permissions:
-  contents: write
+  contents: read
   issues: read
   pull-requests: read
 
@@ -38,6 +42,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # Runs build/version.sh, a repository script (#425): never persist
+          # the token into .git/config where that script could read it.
+          persist-credentials: false
 
       - name: Make build scripts executable
         run: chmod +x build/*.sh
