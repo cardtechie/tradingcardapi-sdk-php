@@ -66,8 +66,8 @@ push to main (or workflow_dispatch)
   `release=true`. It holds the release token and runs **no repository
   script**, only inline workflow steps and pinned actions (#425). In order:
   1. mints a **cardtechie-ops-bot** GitHub App token (`contents: write`, this
-     repository only) from the `CARDTECHIE_BOT` / `CARDTECHIE_BOT_PRIVATE_KEY`
-     org secrets;
+     repository only) from the `CARDTECHIE_BOT_APP_ID` org variable and the
+     `CARDTECHIE_BOT_PRIVATE_KEY` org secret;
   2. checks out the tested commit and fetches the commit-back from the bundle;
   3. verifies it: exactly one parent, which is the tested commit; it touches
      nothing outside `CHANGELOG.md` and `changelog.d/`; author
@@ -145,12 +145,14 @@ bash build/version.sh --branch=develop   # next beta (X.Y+1.0.beta-N)
 
 | Secret | Used by | Required? | Purpose |
 | --- | --- | --- | --- |
-| `CARDTECHIE_BOT` | `publish` job | **Yes** | cardtechie-ops-bot App id (org secret). Mints the token for the commit-back push. |
 | `CARDTECHIE_BOT_PRIVATE_KEY` | `publish` job | **Yes** | cardtechie-ops-bot App private key (org secret). |
 | `PACKAGIST_USERNAME` | `packagist` job | For Packagist auto-update | Packagist account username for the update API call. |
 | `PACKAGIST_TOKEN` | `packagist` job | For Packagist auto-update | Packagist API token paired with the username. |
 
-Without the two App secrets the `publish` job fails before anything is pushed.
+The cardtechie-ops-bot App id is not a secret: the `publish` job reads it from
+the `CARDTECHIE_BOT_APP_ID` org Actions variable, and only
+`CARDTECHIE_BOT_PRIVATE_KEY` is a secret. Without the private key or the
+variable the `publish` job fails before anything is pushed.
 Without the Packagist secrets the ping no-ops with a logged message.
 `GITHUB_TOKEN` is provided automatically and is used only to create the GitHub
 Release.

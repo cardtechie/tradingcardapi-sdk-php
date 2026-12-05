@@ -238,7 +238,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ secrets.CARDTECHIE_BOT }}
+          app-id: ${{ vars.CARDTECHIE_BOT_APP_ID }}
           private-key: ${{ secrets.CARDTECHIE_BOT_PRIVATE_KEY }}
           permission-contents: write
 
