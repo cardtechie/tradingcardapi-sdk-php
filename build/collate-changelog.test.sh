@@ -392,6 +392,24 @@ assert_eq "--no-commit: exit 0" "0" "$RC"
 assert_eq "--no-commit: no commit" "$before" "$(commit_count "$repo")"
 assert_contains "--no-commit: CHANGELOG staged" "CHANGELOG.md" "$(git -C "$repo" diff --cached --name-only)"
 
+# --- 11b. --no-push commits, does not push, reports release=true (#425) ------
+# Build and Release runs the script this way: it holds no credential, and the
+# publish job pushes the commit after checking it.
+repo=$(new_repo)
+add_fragment "$repo" 406-changed.md "- **[Issue #406]** Collate fragments after merge."
+origin_before=$(git -C "$repo" ls-remote origin refs/heads/main | cut -f1)
+run_commit_back "$repo" 0.3.7 --branch main --no-push
+assert_eq "--no-push: exit 0" "0" "$RC"
+assert_eq "--no-push: release=true" "release=true" "$RESULT"
+assert_eq "--no-push: author is the bot" "$BOT_NAME" "$(git -C "$repo" log -1 --format=%an)"
+assert_eq "--no-push: subject" "${SUBJECT_PREFIX}0.3.7" "$(git -C "$repo" log -1 --format=%s)"
+assert_eq "--no-push: origin/main not moved" "$origin_before" "$(git -C "$repo" ls-remote origin refs/heads/main | cut -f1)"
+assert_contains "--no-push: says not pushing" "--no-push: committed only" "$OUT"
+before=$(commit_count "$repo")
+run_commit_back "$repo" 0.3.7 --branch main --no-push
+assert_eq "--no-push resume: release=true" "release=true" "$RESULT"
+assert_eq "--no-push resume: no new commit" "$before" "$(commit_count "$repo")"
+
 # --- 12. invalid version -------------------------------------------------------
 repo=$(new_repo)
 run_commit_back "$repo" "1.2" --branch main
