@@ -80,10 +80,21 @@ jobs:
     name: "Run Tests"
     uses: ./.github/workflows/run-tests.yml
 
+  # The release is split across two jobs (#425). `release` runs repository
+  # scripts (version.sh, commit-changelog-back.sh, collate-changelog.sh) and
+  # holds no write credential. `publish` holds the cardtechie-ops-bot App
+  # token, runs on a fresh runner, and executes no repository script: it
+  # checks the commit `release` produced and pushes, tags and releases it.
+  # They are separate JOBS, not steps, on purpose: any step can write
+  # $GITHUB_ENV / $GITHUB_PATH (e.g. BASH_ENV, or a shadow `git`) or leave a
+  # process running, and every later step in the same job inherits that, so a
+  # token-holding step after a repository script is not isolated from it.
   release:
-    name: "Create Release"
+    name: "Prepare Release"
     runs-on: ubuntu-latest
     needs: [version, test]
+    permissions:
+      contents: read
     # Self-trigger guard (#406). The commit-back below deliberately carries no
     # [skip ci]: its push must start back-merge-stable-to-develop.yml so
     # develop receives the collated CHANGELOG. This guard is what stops that
@@ -95,7 +106,8 @@ jobs:
     # build/commit-changelog-back.sh. workflow_dispatch has no head_commit, so
     # it is unaffected. The ref guard keeps this job main-only: the version
     # job also reports should_release=true for a develop beta or a tag, and
-    # this job collates, commits back to and tags main.
+    # this job and the publish job after it collate, commit back to and tag
+    # main. publish needs this job, so the guard covers both.
     if: >-
       ${{ needs.version.outputs.should_release == 'true'
       && github.ref == 'refs/heads/main'
@@ -106,19 +118,6 @@ jobs:
       release: ${{ steps.commit_back.outputs.release || steps.tip.outputs.release }}
       sha: ${{ steps.commit_back.outputs.sha }}
     steps:
-      # cardtechie-ops-bot App installation token, never GITHUB_TOKEN or
-      # PROJECT_TOKEN (#406). main's classic branch protection requires PRs;
-      # the App is listed in its bypass_pull_request_allowances, so its token
-      # is what may push the commit-back directly. Scoped to this repository
-      # with contents: write only.
-      - name: Create CardTechie App token
-        id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ secrets.CARDTECHIE_BOT }}
-          private-key: ${{ secrets.CARDTECHIE_BOT_PRIVATE_KEY }}
-          permission-contents: write
-
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,9 +125,8 @@ jobs:
           # what is tagged and released is exactly what was tested.
           ref: ${{ github.sha }}
           fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
-          # Never persist the App token into .git/config. The commit-back step
-          # supplies it to its own push only, through the environment.
+          # This job runs repository scripts, so it holds no write credential
+          # (#425): the read-only default token, never persisted.
           persist-credentials: false
 
       # If main moved past the tested SHA, another merge landed while the tests
@@ -181,67 +179,188 @@ jobs:
       # Collation (#406): changelog.d/ fragments become a `## [VERSION]`
       # section here, AFTER the merge, never in a PR. It runs before the
       # release so the tag and the release notes both include the new
-      # section. The script reports release=true|false; every later step runs
+      # section. The script reports release=true|false; the publish job runs
       # only on true, so a push with nothing pending stays a no-op instead of
       # publishing an empty release. A rerun after a failure past the
-      # commit-back reports true without re-collating (resume). A rejected
-      # push fails this step, so nothing is tagged, released or sent to
-      # Packagist.
-      - name: Collate changelog and commit back
+      # commit-back reports true without re-collating (resume).
+      # --no-push (#425): this step holds no credential. It commits locally;
+      # the publish job checks that commit and pushes it.
+      - name: Collate changelog and commit
         id: commit_back
         if: steps.tip.outputs.proceed == 'true'
+        run: |
+          bash build/commit-changelog-back.sh "$VERSION" --branch main --no-push --output "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Hand the commit to the publish job as a bundle holding only the
+      # commit-back ($GITHUB_SHA..HEAD). On the resume path HEAD is the
+      # commit-back already on main; publishing it again is a no-op push.
+      - name: Bundle the commit-back
+        if: steps.commit_back.outputs.release == 'true'
+        run: git bundle create "$RUNNER_TEMP/commit-back.bundle" "${GITHUB_SHA}..HEAD"
+
+      - name: Upload the commit-back bundle
+        if: steps.commit_back.outputs.release == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: commit-back-bundle
+          path: ${{ runner.temp }}/commit-back.bundle
+          retention-days: 1
+          if-no-files-found: error
+          # A full rerun uploads again under the same name.
+          overwrite: true
+
+  publish:
+    name: "Publish Release"
+    runs-on: ubuntu-latest
+    needs: [release]
+    if: needs.release.outputs.release == 'true' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    outputs:
+      release: ${{ steps.published.outputs.release }}
+    # Holds the App token. Runs NO repository script, only the inline steps
+    # below and pinned actions (#425).
+    steps:
+      # cardtechie-ops-bot App installation token, never GITHUB_TOKEN or
+      # PROJECT_TOKEN (#406). main's classic branch protection requires PRs;
+      # the App is listed in its bypass_pull_request_allowances, so its token
+      # is what may push the commit-back directly. Scoped to this repository
+      # with contents: write only.
+      - name: Create CardTechie App token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CARDTECHIE_BOT }}
+          private-key: ${{ secrets.CARDTECHIE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+
+      # Only the tested commit, as the base the bundle needs. Nothing from
+      # it is executed.
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download the commit-back bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: commit-back-bundle
+          path: ${{ runner.temp }}/commit-back
+
+      # The bundle came from a job that ran repository code, so it is checked
+      # by content before anything is pushed: the commit must be exactly the
+      # collation commit-back for VERSION on top of the tested commit, and
+      # touch nothing outside CHANGELOG.md and changelog.d/. That stops a
+      # tampered script from getting a code change pushed past main's PR rule.
+      - name: Verify the commit-back
+        id: verify
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          EXPECTED_SHA: ${{ needs.release.outputs.sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "release version '$VERSION' is not X.Y.Z."
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "release sha '$EXPECTED_SHA' is not a commit id."
+          BUNDLE="$RUNNER_TEMP/commit-back/commit-back.bundle"
+          git bundle verify --quiet "$BUNDLE"
+          git fetch --quiet --no-tags "$BUNDLE" HEAD
+          SHA=$(git rev-parse FETCH_HEAD)
+          [[ "$SHA" == "$EXPECTED_SHA" ]] || fail "bundle holds $SHA, the release job reported $EXPECTED_SHA."
+
+          read -r -a parents <<< "$(git rev-list --parents -n 1 "$SHA")"
+          [[ ${#parents[@]} -eq 2 ]] || fail "$SHA must have exactly one parent."
+          [[ "${parents[1]}" == "$GITHUB_SHA" ]] || fail "$SHA's parent is ${parents[1]}, not the tested $GITHUB_SHA."
+
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+            case "$path" in
+              CHANGELOG.md|changelog.d/*) ;;
+              *) fail "$SHA touches '$path'; a commit-back may only touch CHANGELOG.md and changelog.d/." ;;
+            esac
+          done < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" "$SHA")
+
+          author=$(git log -1 --format=%an "$SHA")
+          subject=$(git log -1 --format=%s "$SHA")
+          [[ "$author" == "cardtechie-ops-bot[bot]" ]] || fail "$SHA is authored by '$author', not cardtechie-ops-bot[bot]."
+          [[ "$subject" == "chore(release): collate CHANGELOG for ${VERSION}" ]] || fail "$SHA's subject '$subject' is not the commit-back subject for $VERSION."
+
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Verified commit-back $SHA for $VERSION."
+
+      # On the resume path the commit is already main's tip and the push
+      # reports up to date. A rejected push fails the job, so nothing is
+      # tagged, released or sent to Packagist.
+      - name: Push the commit-back to main
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          SHA: ${{ steps.verify.outputs.sha }}
         run: |
-          # Push credential for this step only, as cardtechie-ops-bot. Set via
-          # GIT_CONFIG_* so it lives in this process's environment and is never
-          # written to .git/config (checkout runs with persist-credentials: false).
+          set -euo pipefail
+          # Credential for this step only, through the environment, never
+          # written to .git/config.
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           basic_auth=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
           # The runner masks the raw token, not its base64 form.
           echo "::add-mask::${basic_auth}"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic_auth}"
-          bash build/commit-changelog-back.sh "$VERSION" --branch main --output "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if ! git push "https://github.com/${GITHUB_REPOSITORY}.git" "${SHA}:refs/heads/main"; then
+            echo "::error::The changelog commit-back push to main was rejected."
+            echo "The release is NOT tagged or published, and Packagist is not updated. Most likely causes:"
+            echo "- main's classic branch protection no longer lists cardtechie-ops-bot (GitHub App, Integration 1882441) in bypass_pull_request_allowances;"
+            echo "- a repository or org ruleset on main was added without the App as a bypass actor;"
+            echo "- main moved after this run checked it out (non-fast-forward)."
+            echo "Fix that and re-run the Build and Release workflow."
+            exit 1
+          fi
+          echo "Pushed $SHA to main."
 
       - name: Extract changelog
-        if: steps.commit_back.outputs.release == 'true'
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          SHA: ${{ steps.verify.outputs.sha }}
         run: |
-          # The `## [VERSION]` block, up to the next version heading or the
-          # compare-link definitions at the bottom of CHANGELOG.md.
-          awk -v ver="$VERSION" '
+          # The `## [VERSION]` block of CHANGELOG.md at the commit-back, up to
+          # the next version heading or the compare-link definitions.
+          git cat-file blob "${SHA}:CHANGELOG.md" | awk -v ver="$VERSION" '
             index($0, "## [" ver "]") == 1 { found = 1; next }
             found && (/^## \[/ || /^\[[^]]+\]: /) { exit }
             found { print }
-          ' CHANGELOG.md > release_notes.md
-          if [[ ! -s release_notes.md ]]; then
-            echo "::error::No '## [$VERSION]' section found in CHANGELOG.md after the commit-back."
+          ' > "$RUNNER_TEMP/release_notes.md"
+          if [[ ! -s "$RUNNER_TEMP/release_notes.md" ]]; then
+            echo "::error::No '## [$VERSION]' section found in CHANGELOG.md at the commit-back."
             exit 1
           fi
-          cat release_notes.md
+          cat "$RUNNER_TEMP/release_notes.md"
 
       - name: Create GitHub Release
-        if: steps.commit_back.outputs.release == 'true'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: ${{ steps.version.outputs.version }}
-          name: ${{ steps.version.outputs.version }}
-          body_path: release_notes.md
+          tag_name: ${{ needs.release.outputs.version }}
+          name: ${{ needs.release.outputs.version }}
+          body_path: ${{ runner.temp }}/release_notes.md
           # Tag the commit-back, not the triggering merge, so the tag carries
           # the collated section.
-          target_commitish: ${{ steps.commit_back.outputs.sha }}
+          target_commitish: ${{ steps.verify.outputs.sha }}
           draft: false
           prerelease: false
+
+      - name: Record the release
+        id: published
+        run: echo "release=true" >> "$GITHUB_OUTPUT"
 
   packagist:
     name: "Update Packagist"
     runs-on: ubuntu-latest
-    needs: [version, release]
-    # Only when the release job actually published a release (#406).
-    if: needs.release.outputs.release == 'true' && github.ref == 'refs/heads/main'
+    needs: [version, publish]
+    # Only when the publish job actually published a release (#406, #425).
+    if: needs.publish.outputs.release == 'true' && github.ref == 'refs/heads/main'
     steps:
       - name: Update Packagist
         run: |
@@ -254,16 +373,24 @@ jobs:
   notify:
     name: "Notify Success" 
     runs-on: ubuntu-latest
-    needs: [version, test, release]
+    needs: [version, test, release, publish]
     if: always() && needs.version.outputs.should_release == 'true'
     steps:
       - name: Release Summary
         env:
-          RELEASED: ${{ needs.release.outputs.release }}
+          PREPARED: ${{ needs.release.outputs.release }}
+          PUBLISHED: ${{ needs.publish.outputs.release }}
           RELEASE_VERSION: ${{ needs.release.outputs.version }}
         run: |
           VERSION="${RELEASE_VERSION:-${{ needs.version.outputs.version }}}"
           IS_RELEASE="${{ needs.version.outputs.is_release }}"
+          # A prepared release counts only once the publish job published it;
+          # "false" from the prepare job means nothing was pending.
+          if [[ "$PREPARED" == "true" ]]; then
+            RELEASED="$PUBLISHED"
+          else
+            RELEASED="$PREPARED"
+          fi
 
           # Anything other than a literal "true" is the no-release path: a failed or
           # skipped release job leaves the output empty, not "false".
@@ -271,7 +398,8 @@ jobs:
             {
               echo "## ℹ️ Nothing released"
               echo ""
-              echo "- **Release job**: ${{ needs.release.result }}"
+              echo "- **Prepare job**: ${{ needs.release.result }}"
+              echo "- **Publish job**: ${{ needs.publish.result }}"
               echo ""
               if [[ "$RELEASED" == "false" ]]; then
                 echo "Nothing was released: either changelog.d/ held no pending fragments, or main"

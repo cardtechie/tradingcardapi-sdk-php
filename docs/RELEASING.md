@@ -34,8 +34,8 @@ of jobs:
 push to main (or workflow_dispatch)
         │
         ▼
-   version  ──►  test  ──►  release  ──►  packagist
-                                  └──►  notify
+   version  ──►  test  ──►  release  ──►  publish  ──►  packagist
+                                                  └──►  notify
 ```
 
 - **`version`** — runs `build/version.sh --branch=<ref>` to plan the next
@@ -43,31 +43,48 @@ push to main (or workflow_dispatch)
 - **`test`** — runs the full test suite via the reusable `run-tests.yml`
   workflow. The `release` job will not run unless tests pass, so nothing is
   committed back to `main` from a red build.
-- **`release`** — in order:
-  1. mints a **cardtechie-ops-bot** GitHub App token (`contents: write`, this
-     repository only) from the `CARDTECHIE_BOT` / `CARDTECHIE_BOT_PRIVATE_KEY`
-     org secrets;
-  2. checks out the commit the `test` job ran against (`github.sha`), not
+- **`release`** (Prepare Release) — runs repository scripts and holds **no
+  write credential** (`contents: read`). In order:
+  1. checks out the commit the `test` job ran against (`github.sha`), not
      the moving tip, without persisting credentials. If `main` has moved past
      it while tests ran, the job stands down with `release=false`: the run
      queued for the newer tip releases what is pending, so untested code is
      never tagged. A rerun whose tip is this commit's own commit-back resumes
      from that commit-back instead (see below);
-  3. recomputes the version on that commit;
-  4. runs `build/commit-changelog-back.sh`, which collates `changelog.d/` into
-     `## [X.Y.Z] - <date>`, updates the compare links, commits it as
-     `cardtechie-ops-bot[bot]` with the subject
-     `chore(release): collate CHANGELOG for X.Y.Z`, and pushes it to `main`;
-  5. extracts that section as the release notes;
+  2. recomputes the version on that commit;
+  3. runs `build/commit-changelog-back.sh --no-push`, which collates
+     `changelog.d/` into `## [X.Y.Z] - <date>`, updates the compare links and
+     commits it locally as `cardtechie-ops-bot[bot]` with the subject
+     `chore(release): collate CHANGELOG for X.Y.Z`;
+  4. bundles that one commit and uploads it as a short-lived artifact.
+
+  With no pending fragments step 3 reports `release=false` and nothing is
+  pushed, tagged or published, even if `## [Unreleased]` already holds lines:
+  a release is driven by fragments only. The job runs only for `main`; a
+  manual dispatch on `develop` or a tag never collates or tags `main`.
+- **`publish`** (Publish Release) — runs only when `release` reports
+  `release=true`. It holds the release token and runs **no repository
+  script**, only inline workflow steps and pinned actions (#425). In order:
+  1. mints a **cardtechie-ops-bot** GitHub App token (`contents: write`, this
+     repository only) from the `CARDTECHIE_BOT` / `CARDTECHIE_BOT_PRIVATE_KEY`
+     org secrets;
+  2. checks out the tested commit and fetches the commit-back from the bundle;
+  3. verifies it: exactly one parent, which is the tested commit; it touches
+     nothing outside `CHANGELOG.md` and `changelog.d/`; author
+     `cardtechie-ops-bot[bot]` and the commit-back subject for `X.Y.Z`. Any
+     other commit fails the job before the token is used;
+  4. pushes it to `main`;
+  5. extracts the `## [X.Y.Z]` section as the release notes;
   6. creates the GitHub Release and the `X.Y.Z` tag **on the commit-back SHA**.
 
-  Steps 5 and 6 run only when step 4 reports `release=true`. With no pending
-  fragments it reports `release=false` and nothing is tagged or published,
-  even if `## [Unreleased]` already holds lines: a release is driven by
-  fragments only. The job runs only for `main`; a manual dispatch on
-  `develop` or a tag never collates or tags `main`.
+  The push runs in its own job, not as a step after the script, because any
+  step can change later steps of the same job (`$GITHUB_ENV`, `$GITHUB_PATH`,
+  a process left running). A fresh runner is the boundary that keeps the
+  token away from repository code. The workflow file itself still comes from
+  the commit being released, so changes to it need the same review as any
+  other release-path change.
 - **`packagist`** — pings the Packagist update API. Runs only when the
-  `release` job actually published (`release == 'true'`) off `main`.
+  `publish` job actually published (`release == 'true'`) off `main`.
 - **`notify`** — writes a release summary, or "nothing released", to the run's
   job summary.
 
@@ -85,7 +102,7 @@ cardtechie-ops-bot App (Integration 1882441) is listed in its
 `bypass_pull_request_allowances`, which is what lets the commit-back push
 directly. `GITHUB_TOKEN` and `PROJECT_TOKEN` are never used for this push.
 
-If the push is rejected, the `release` job **fails** and nothing is tagged,
+If the push is rejected, the `publish` job **fails** and nothing is tagged,
 released or sent to Packagist, so a release never ships without its notes. The
 error names the likely causes: the bypass allowance was removed, a ruleset was
 added on `main` without the App as a bypass actor, or `main` moved during the
@@ -97,7 +114,8 @@ If a run fails **after** the commit-back landed (for example the GitHub Release
 step), re-run the workflow. `version.sh` sees `## [X.Y.Z]` newer than the
 latest tag and re-emits `X.Y.Z`, and `commit-changelog-back.sh` sees that HEAD
 is its own commit-back for that version, so it writes nothing and reports
-`release=true`. The tag and release are then created on that commit.
+`release=true`. The `publish` job's push of that commit is then a no-op, and
+the tag and release are created on it.
 
 The resume only works while the commit-back is still the tip of `main`. If
 another merge landed after it, the script refuses (rather than tagging later
@@ -127,12 +145,12 @@ bash build/version.sh --branch=develop   # next beta (X.Y+1.0.beta-N)
 
 | Secret | Used by | Required? | Purpose |
 | --- | --- | --- | --- |
-| `CARDTECHIE_BOT` | `release` job | **Yes** | cardtechie-ops-bot App id (org secret). Mints the token for the commit-back push. |
-| `CARDTECHIE_BOT_PRIVATE_KEY` | `release` job | **Yes** | cardtechie-ops-bot App private key (org secret). |
+| `CARDTECHIE_BOT` | `publish` job | **Yes** | cardtechie-ops-bot App id (org secret). Mints the token for the commit-back push. |
+| `CARDTECHIE_BOT_PRIVATE_KEY` | `publish` job | **Yes** | cardtechie-ops-bot App private key (org secret). |
 | `PACKAGIST_USERNAME` | `packagist` job | For Packagist auto-update | Packagist account username for the update API call. |
 | `PACKAGIST_TOKEN` | `packagist` job | For Packagist auto-update | Packagist API token paired with the username. |
 
-Without the two App secrets the `release` job fails before anything is pushed.
+Without the two App secrets the `publish` job fails before anything is pushed.
 Without the Packagist secrets the ping no-ops with a logged message.
 `GITHUB_TOKEN` is provided automatically and is used only to create the GitHub
 Release.
