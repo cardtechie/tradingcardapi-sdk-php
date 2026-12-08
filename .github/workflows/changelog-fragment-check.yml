@@ -11,6 +11,7 @@ on:
     branches: [main, develop]
     types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
+    branches: [main, develop]
     types: [checks_requested]
 
 permissions:
