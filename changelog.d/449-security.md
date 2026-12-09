@@ -1,0 +1,2 @@
+- **[Issue #449]** Bump Symfony http-kernel, mailer and routing to 7.4.24 or later, clearing the 2026-11-25 advisories.
+  - Lock-only change; published consumers resolve against `composer.json` constraints and are unaffected.
