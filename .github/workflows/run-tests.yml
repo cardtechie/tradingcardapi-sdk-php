@@ -4,7 +4,8 @@ on:
   push:
     branches: [develop]
   pull_request:
-    branches: [main, develop]
+  merge_group:
+    types: [checks_requested]
   workflow_call:
 
 # Cancel superseded runs on the same ref so a new push stops the previous
