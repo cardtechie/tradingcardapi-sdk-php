@@ -1,0 +1,1 @@
+- **[Issue #422]** Skip fragment validation on the automated main-to-develop sync PR.
