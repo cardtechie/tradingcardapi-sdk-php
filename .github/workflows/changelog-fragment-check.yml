@@ -42,9 +42,10 @@ jobs:
       # Run the commit-back's own fragment validator (empty, heading-only,
       # headings, symlinks, names) so a bad fragment fails this PR instead of
       # the post-merge release. Runs for every PR, trivial or not, because any
-      # PR can add or edit a fragment.
+      # PR can add or edit a fragment, except the sync PR: it has no checkout,
+      # so build/commit-changelog-back.sh does not exist there.
       - name: Validate changelog.d fragment content
-        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') && env.IS_SYNC_PR != 'true' }}
         shell: bash
         run: bash build/commit-changelog-back.sh --check-fragments
 
