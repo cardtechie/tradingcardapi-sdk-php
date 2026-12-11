@@ -69,19 +69,29 @@ jobs:
           # prefix, never free text), except the one number passed as $2.
           # $1 is the comment to leave on each closed issue.
           close_open_backmerge_issues() {
-            local comment="$1" keep="${2:-}" n
+            local comment="$1" keep="${2:-}" n numbers failed=0
             # Paginate through the REST issues API so cleanup stays complete however
             # many stale issues exist (`gh issue list --limit` silently truncates).
             # The issues endpoint also returns PRs, so drop those.
-            for n in $(gh api --paginate \
+            # Check the listing's own status: an API failure (expired or mis-scoped
+            # PROJECT_TOKEN, rate limiting, a transient error) must fail the cleanup
+            # rather than read as "no matching issues" and leave stale ones open.
+            if ! numbers=$(gh api --paginate \
                 "repos/$GITHUB_REPOSITORY/issues?labels=automation&state=open&per_page=100" \
-                --jq ".[] | select(.pull_request == null) | select(.title | startswith(\"$ISSUE_TITLE_PREFIX\")) | .number" || true); do
+                --jq ".[] | select(.pull_request == null) | select(.title | startswith(\"$ISSUE_TITLE_PREFIX\")) | .number"); then
+              echo "Could not list open back-merge issues; stale tracking issues may remain open." >&2
+              return 1
+            fi
+            for n in $numbers; do
               if [ "$n" = "$keep" ]; then
                 continue
               fi
-              gh issue close "$n" --comment "$comment" \
-                || echo "Could not close back-merge issue #$n; continuing."
+              if ! gh issue close "$n" --comment "$comment"; then
+                echo "Could not close back-merge issue #$n." >&2
+                failed=1
+              fi
             done
+            return "$failed"
           }
 
           # Open the tracking issue for a sync PR and print its number.
