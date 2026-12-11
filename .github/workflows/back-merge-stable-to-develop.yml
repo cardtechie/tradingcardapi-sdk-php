@@ -59,19 +59,23 @@ jobs:
           BT='`' # literal backtick for Markdown in messages
 
           # Every sync PR gets its own tracking issue in this repo (#455): the issue
-          # carries board state, and the PR (which targets develop, not the default
-          # branch) neither links to it via `Closes` nor closes it on merge, so this
-          # workflow opens and closes the issue itself. The PROJECT_TOKEN PAT needs
-          # issue write access (classic: `repo`; fine-grained: Issues read and write).
+          # carries board state. The sync PR body links it with `Closes #<issue>`,
+          # but a PR targeting develop (not the default branch) does not close the
+          # linked issue on merge, so this workflow closes the issue itself once
+          # develop contains main. The PROJECT_TOKEN PAT needs issue write access
+          # (classic: `repo`; fine-grained: Issues read and write).
 
           # Close every open back-merge issue (label `automation` plus the title
           # prefix, never free text), except the one number passed as $2.
           # $1 is the comment to leave on each closed issue.
           close_open_backmerge_issues() {
             local comment="$1" keep="${2:-}" n
-            for n in $(gh issue list --label automation --state open --limit 100 \
-                --json number,title \
-                --jq ".[] | select(.title | startswith(\"$ISSUE_TITLE_PREFIX\")) | .number" || true); do
+            # Paginate through the REST issues API so cleanup stays complete however
+            # many stale issues exist (`gh issue list --limit` silently truncates).
+            # The issues endpoint also returns PRs, so drop those.
+            for n in $(gh api --paginate \
+                "repos/$GITHUB_REPOSITORY/issues?labels=automation&state=open&per_page=100" \
+                --jq ".[] | select(.pull_request == null) | select(.title | startswith(\"$ISSUE_TITLE_PREFIX\")) | .number" || true); do
               if [ "$n" = "$keep" ]; then
                 continue
               fi
@@ -203,7 +207,13 @@ jobs:
             else
               # A PR opened before this tracking existed: give it an issue now.
               ISSUE=$(create_backmerge_issue "$CONFLICT_FILES")
-              gh pr edit "$EXISTING" --body "$(printf '%s\n\nCloses #%s' "$EXISTING_BODY" "$ISSUE")"
+              if ! gh pr edit "$EXISTING" --body "$(printf '%s\n\nCloses #%s' "$EXISTING_BODY" "$ISSUE")"; then
+                # Do not leave the new issue orphaned; a retry would open another.
+                gh issue close "$ISSUE" --comment "Could not link this issue to sync PR #$EXISTING; closing so a retry does not leave an orphan." \
+                  || echo "Could not close orphaned back-merge issue #$ISSUE." >&2
+                echo "Failed to link tracking issue #$ISSUE to sync PR #$EXISTING." >&2
+                exit 1
+              fi
               echo "Opened tracking issue #$ISSUE for existing sync PR #$EXISTING."
             fi
             exit 0
@@ -217,11 +227,18 @@ jobs:
           # (.github/workflows/changelog-fragment-check.yml) exempts PRs whose head
           # branch is $SYNC_BRANCH (from this repository), because the content is
           # already-released history from main, not new work needing a fragment.
-          NEW_PR=$(gh pr create \
+          # Keep the issue only when the PR is created: on failure, close it so a
+          # retry (which finds no open sync PR) does not leave an orphan behind.
+          if ! NEW_PR=$(gh pr create \
             --base develop \
             --head "$SYNC_BRANCH" \
             --title "Sync main into develop" \
-            --body "$(printf 'Automated back-merge of %smain%s into %sdevelop%s could not be applied cleanly; resolve the conflicts here. The changelog-fragment check is skipped for this branch.\n\nCloses #%s' "$BT" "$BT" "$BT" "$BT" "$ISSUE")")
+            --body "$(printf 'Automated back-merge of %smain%s into %sdevelop%s could not be applied cleanly; resolve the conflicts here. The changelog-fragment check is skipped for this branch.\n\nCloses #%s' "$BT" "$BT" "$BT" "$BT" "$ISSUE")"); then
+            gh issue close "$ISSUE" --comment "The sync PR could not be created; closing so a retry does not leave an orphan." \
+              || echo "Could not close orphaned back-merge issue #$ISSUE." >&2
+            echo "Failed to create the sync PR; closed tracking issue #$ISSUE." >&2
+            exit 1
+          fi
           echo "$NEW_PR"
 
           # Any earlier sync PR was closed unmerged (otherwise it would have been
