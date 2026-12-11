@@ -159,19 +159,28 @@ jobs:
           CONFLICT_FILES=$(git diff --name-only --diff-filter=U || true)
           git merge --abort || true
 
+          # Look up an open sync PR FIRST: it decides whether in-progress resolution
+          # commits on the sync branch are protected or may be discarded below.
+          # Filter by base too: a PR from $SYNC_BRANCH targeting some other base
+          # must not be mistaken for the develop sync PR. Select a single number
+          # (.[0]) so the log line is deterministic even if multiple match.
+          EXISTING=$(gh pr list --head "$SYNC_BRANCH" --base develop --state open --json number --jq '.[0].number // empty')
+
           # Point the sync branch at main's tip and publish it for resolution.
-          # Do this BEFORE the existing-PR check so that when a sync PR is already
-          # open, the force-push refreshes its branch to main's newest commits
-          # in place (rather than leaving a stale PR that misses later pushes).
+          # Do this BEFORE the existing-PR reuse below so that when a sync PR is
+          # already open, the force-push refreshes its branch to main's newest
+          # commits in place (rather than leaving a stale PR that misses later pushes).
           #
-          # But guard the refresh: if someone has started resolving conflicts on the
-          # sync PR, their resolution commits live on $SYNC_BRANCH and are NOT
-          # reachable from main, so an unconditional force-push to main's tip would
-          # silently discard that in-progress work. A plain, unresolved sync branch
-          # is just an (older) pointer into main's history and so is an ancestor of
-          # origin/main; a branch carrying manual commits is not. Only refresh when
-          # the branch is absent or is such an ancestor; otherwise leave it untouched
-          # for the human to finish (the existing-PR reuse below still fires).
+          # But guard the refresh for an OPEN sync PR: if someone has started
+          # resolving conflicts on it, their resolution commits live on $SYNC_BRANCH
+          # and are NOT reachable from main, so an unconditional force-push to main's
+          # tip would silently discard that in-progress work. A plain, unresolved sync
+          # branch is just an (older) pointer into main's history and so is an
+          # ancestor of origin/main; a branch carrying manual commits is not. With an
+          # open PR, only refresh when the branch is absent or is such an ancestor.
+          # With NO open PR (the previous sync PR was closed unmerged), leftover
+          # resolution commits are stale and must not seed the new PR, so the branch
+          # is reset to origin/main regardless.
           # Fetch the sync branch so the ancestry guard below sees its real tip.
           # Tolerate ONLY the "branch doesn't exist on origin yet" case; let real
           # fetch failures (auth/network) fail the run rather than silently
@@ -186,27 +195,30 @@ jobs:
               exit 1
             fi
           fi
-          if git rev-parse --verify --quiet "origin/$SYNC_BRANCH" >/dev/null \
+          if [ -n "$EXISTING" ] \
+             && git rev-parse --verify --quiet "origin/$SYNC_BRANCH" >/dev/null \
              && ! git merge-base --is-ancestor "origin/$SYNC_BRANCH" origin/main; then
-            echo "Sync branch $SYNC_BRANCH has commits beyond main (manual conflict resolution in progress); leaving it untouched to avoid clobbering that work."
+            echo "Sync branch $SYNC_BRANCH has commits beyond main and PR #$EXISTING is open (manual conflict resolution in progress); leaving it untouched to avoid clobbering that work."
           else
             git branch -f "$SYNC_BRANCH" origin/main
             # Use --force-with-lease (keyed off the origin/$SYNC_BRANCH we fetched
             # above) rather than a bare --force: if a human pushes resolution commits
             # into the small window between the ancestry check and this push, the
             # lease is stale and the push is rejected instead of clobbering their
-            # work. Tolerate that rejection — fall through to the existing-PR reuse
-            # path below rather than terminating under set -euo pipefail.
-            git push --force-with-lease origin "$SYNC_BRANCH" \
-              || echo "force-with-lease push of $SYNC_BRANCH was rejected (someone pushed in the meantime); leaving the branch untouched and falling through to existing-PR reuse."
+            # work. With an open PR, tolerate that rejection and fall through to the
+            # PR reuse path below. With no open PR there is nothing to reuse, and
+            # opening a PR from an unrefreshed branch would be wrong, so fail the run.
+            if ! git push --force-with-lease origin "$SYNC_BRANCH"; then
+              if [ -n "$EXISTING" ]; then
+                echo "force-with-lease push of $SYNC_BRANCH was rejected (someone pushed in the meantime); leaving the branch untouched and falling through to existing-PR reuse."
+              else
+                echo "force-with-lease push of $SYNC_BRANCH was rejected and no sync PR is open; refusing to open a PR from an unrefreshed branch." >&2
+                exit 1
+              fi
+            fi
           fi
 
           # Idempotency: reuse an already-open sync PR rather than opening another.
-          # Its branch was just refreshed above, so no second PR is needed.
-          # Filter by base too: a PR from $SYNC_BRANCH targeting some other base
-          # must not be mistaken for the develop sync PR. Select a single number
-          # (.[0]) so the log line is deterministic even if multiple match.
-          EXISTING=$(gh pr list --head "$SYNC_BRANCH" --base develop --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING" ]; then
             echo "An open PR for $SYNC_BRANCH already exists (#$EXISTING); reusing it without opening another (its branch may or may not have been refreshed above)."
             # Reuse the PR's own issue, found from the `Closes #<n>` line in its body.
