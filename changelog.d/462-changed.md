@@ -1,1 +1,0 @@
-- **[Issue #462]** Carry the merge_group trigger to the PR-check workflows on main.
