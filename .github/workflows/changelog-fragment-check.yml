@@ -9,6 +9,9 @@ name: Changelog Fragment Check
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  merge_group:
+    branches: [main, develop]
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -54,6 +57,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          if [[ "${{ github.event_name }}" == "merge_group" ]]; then
+            echo "::notice::Merge group run: no pull request to diff; the fragment-presence check already ran on the PR."
+            exit 0
+          fi
 
           BASE_REF="${{ github.base_ref }}"
           git fetch --no-tags origin "$BASE_REF"
