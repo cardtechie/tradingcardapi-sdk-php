@@ -6,19 +6,24 @@ on:
       - '**.php'
 
 jobs:
+  # Runs repository-controlled code (composer install, Pint) with a read-only
+  # token and no credential in .git/config. It only produces a patch; it never
+  # commits or pushes, so no git hook it could plant ever runs with a token.
   php-code-styling:
     runs-on: ubuntu-latest
 
     permissions:
-      contents: write
+      contents: read
+
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+      base-sha: ${{ steps.patch.outputs.base-sha }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.head_ref || github.ref_name }}
-          # composer install and Pint run from the repository after checkout, so
-          # the token is not left in .git/config. Only the push step below gets it.
           persist-credentials: false
 
       - name: Setup PHP
@@ -51,34 +56,80 @@ jobs:
       - name: Fix PHP code style issues
         run: ./vendor/bin/pint
 
-      # The token is handed to git through GIT_CONFIG_* environment variables
-      # for this step only, never written to .git/config, so no earlier step
-      # (composer install, Pint) can read it. Mirrors build-release.yml's
-      # Fetch main step.
-      - name: Commit and push style fixes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
+      - name: Capture style fixes as a patch
+        id: patch
         run: |
           set -euo pipefail
+          echo "base-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # A tag push has no branch to commit back to; pushing to
           # refs/heads/<tag> would create a stray branch.
           if [ "${GITHUB_REF_TYPE:-branch}" != "branch" ]; then
             echo "Not a branch push (${GITHUB_REF_TYPE}); skipping commit-back."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ -z "$(git status --porcelain)" ]; then
+          git diff --binary > "$RUNNER_TEMP/style-fixes.patch"
+          if [ ! -s "$RUNNER_TEMP/style-fixes.patch" ]; then
             echo "No style fixes to commit."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -u
-          git commit -m "Fix styling"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload style-fix patch
+        if: steps.patch.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: style-fixes
+          path: ${{ runner.temp }}/style-fixes.patch
+          retention-days: 1
+
+  # Commits and pushes the patch from a fresh runner and a fresh checkout that
+  # no repository-controlled code has touched: no composer, no Pint, no hooks.
+  # The token reaches git only through GIT_CONFIG_* env vars on the push step.
+  push-style-fixes:
+    needs: php-code-styling
+    if: needs.php-code-styling.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout the commit Pint ran on
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.php-code-styling.outputs.base-sha }}
+          persist-credentials: false
+
+      - name: Download style-fix patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: style-fixes
+          path: ${{ runner.temp }}/style-fixes
+
+      - name: Commit style fixes
+        run: |
+          set -euo pipefail
+          git apply --index "$RUNNER_TEMP/style-fixes/style-fixes.patch"
+          git -c core.hooksPath=/dev/null \
+            -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Fix styling"
+
+      # Mirrors build-release.yml's Fetch main step. Hooks are disabled and the
+      # URL is fixed, so nothing in .git/config decides where the token goes.
+      - name: Push style fixes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
           basic_auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           # The runner masks the raw token, not its base64 form.
           echo "::add-mask::${basic_auth}"
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic_auth}"
-          git push origin "HEAD:refs/heads/${BRANCH}"
+          git -c core.hooksPath=/dev/null push "https://github.com/${REPO}.git" "HEAD:refs/heads/${BRANCH}"
