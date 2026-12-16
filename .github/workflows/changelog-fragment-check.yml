@@ -6,11 +6,16 @@ name: Changelog Fragment Check
 #
 # Escape hatch: add the `skip-changelog` label to opt a PR out of this gate
 # (e.g. release/collation PRs that remove fragments rather than adding one).
+#
+# Runs for pull requests and merge groups into every base branch, with no
+# branch filter on either trigger: ruleset 28810805 requires this check on
+# release/** and initiative/**, so a merge queue there would otherwise wait on
+# it forever (#469). A merge_group run has no PR to diff, so it validates the
+# merged tree's fragments and reports success on the presence check.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
-    branches: [main, develop]
     types: [checks_requested]
 
 permissions:
@@ -55,10 +60,12 @@ jobs:
       - name: Verify PR adds a changelog.d fragment
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') && env.IS_SYNC_PR != 'true' }}
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
-          if [[ "${{ github.event_name }}" == "merge_group" ]]; then
+          if [[ "$EVENT_NAME" == "merge_group" ]]; then
             echo "::notice::Merge group run: no pull request to diff; the fragment-presence check already ran on the PR."
             exit 0
           fi
