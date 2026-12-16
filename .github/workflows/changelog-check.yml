@@ -30,6 +30,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # The next step runs a repository script, so the token is not left in
+          # .git/config. The repo is public, so the script's fetch of main needs no
+          # credential.
+          persist-credentials: false
 
       - name: Check release requirements
         # merge_group events carry no pull_request payload and leave
