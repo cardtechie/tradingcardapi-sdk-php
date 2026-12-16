@@ -7,7 +7,9 @@ name: "Release Validation"
 # resume check, which relies on only the bot's commit introducing a version
 # section. Changes go in a changelog.d/ fragment instead.
 #
-# `edited` re-runs the check when a PR is retargeted onto main.
+# `edited` re-runs the check when a PR is retargeted onto main. merge_group
+# runs the same check against the merge-queue commit; the logic lives in
+# build/check-release-requirements.sh (tested by its .test.sh harness).
 on:
   pull_request:
     branches: [ main ]
@@ -30,68 +32,14 @@ jobs:
           fetch-depth: 0
 
       - name: Check release requirements
+        # merge_group events carry no pull_request payload and leave
+        # github.base_ref empty, so the base comes from
+        # merge_group.base_ref (refs/heads/main) there. The script strips the
+        # refs/heads/ prefix, applies the bot exemption only on pull_request,
+        # and fails closed on a merge_group run with no base (#473).
         env:
-          PR_HEAD_REF: ${{ github.head_ref }}
-          PR_BASE_BRANCH: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref }}
+          PR_HEAD_REF: ${{ github.head_ref || github.event.merge_group.head_ref }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          echo "🔍 Validating release requirements for $PR_HEAD_REF → $PR_BASE_BRANCH..."
-          echo ""
-
-          VALIDATION_FAILED=false
-
-          # PRs into main must not hand-write a version section (#406). The
-          # cardtechie-ops-bot App is exempt: its commit-back is the one
-          # writer of version sections.
-          #
-          # Removing or renaming an existing `## [X.Y.Z]` heading is refused
-          # too: build/version.sh reads the newest heading, and the commit-back's
-          # resume check matches on it. Editing a released section's CONTENT
-          # stays allowed — docs/RELEASING.md → Rollback fixes bad notes that way.
-          if [ "$PR_BASE_BRANCH" = "main" ] && [ "$PR_AUTHOR" != "cardtechie-ops-bot[bot]" ]; then
-            git fetch --no-tags origin main
-            CHANGELOG_DIFF=$(git diff "origin/main...HEAD" -- CHANGELOG.md)
-            ADDED_SECTIONS=$(printf '%s\n' "$CHANGELOG_DIFF" \
-              | grep -E '^\+## \[[0-9]+\.[0-9]+\.[0-9]+\]' || true)
-            REMOVED_SECTIONS=$(printf '%s\n' "$CHANGELOG_DIFF" \
-              | grep -E '^-## \[[0-9]+\.[0-9]+\.[0-9]+\]' || true)
-            if [ -n "$ADDED_SECTIONS" ]; then
-              echo "❌ This PR adds a version section to CHANGELOG.md:"
-              printf '   %s\n' "${ADDED_SECTIONS//+## /## }"
-              echo "   Version sections are written after merge by build-release.yml"
-              echo "   (build/commit-changelog-back.sh). Remove the section and add a"
-              echo "   changelog.d/<issue>-<type>.md fragment instead (see changelog.d/README.md)."
-              VALIDATION_FAILED=true
-            fi
-            if [ -n "$REMOVED_SECTIONS" ]; then
-              echo "❌ This PR removes or renames a released version heading in CHANGELOG.md:"
-              printf '   %s\n' "${REMOVED_SECTIONS//-## /## }"
-              echo "   build/version.sh and the release commit-back key on these headings."
-              echo "   Restore the heading; edit the section's content instead if the notes are wrong."
-              VALIDATION_FAILED=true
-            fi
-            if [ -z "$ADDED_SECTIONS" ] && [ -z "$REMOVED_SECTIONS" ]; then
-              echo "✅ No hand-written or removed version section in CHANGELOG.md"
-            fi
-          else
-            echo "ℹ️  Version-section check skipped (base $PR_BASE_BRANCH, author $PR_AUTHOR)"
-          fi
-
-          # Verify composer.json does NOT have hardcoded version (to prevent Packagist issues)
-          if grep -q '"version"' composer.json; then
-            echo "❌ Hardcoded version found in composer.json"
-            echo "   Remove the 'version' field to prevent Packagist publishing issues"
-            echo "   Versions are managed through git tags, not composer.json"
-            VALIDATION_FAILED=true
-          else
-            echo "✅ No hardcoded version in composer.json (managed by git tags)"
-          fi
-
-          echo ""
-          if [ "$VALIDATION_FAILED" = true ]; then
-            echo "📚 See docs/RELEASING.md for the release process."
-            echo "❌ Validation failed - please address the issues above"
-            exit 1
-          else
-            echo "✅ All validation checks passed!"
-          fi
+        run: bash build/check-release-requirements.sh

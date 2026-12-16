@@ -131,3 +131,7 @@ jobs:
       - name: Run changelog collation regression harness
         # build/collate-changelog.sh + build/commit-changelog-back.sh (#406).
         run: bash build/collate-changelog.test.sh
+
+      - name: Run release-requirements regression harness
+        # build/check-release-requirements.sh, the Release Validation logic (#473).
+        run: bash build/check-release-requirements.test.sh
