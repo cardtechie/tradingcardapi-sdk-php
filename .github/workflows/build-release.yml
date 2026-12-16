@@ -140,8 +140,10 @@ jobs:
           # (#425): the read-only default token, never persisted.
           persist-credentials: false
 
-      # The repository is private, so fetching main needs a credential (#472).
-      # The checkout above does not persist one, so this step authenticates
+      # The repository is public, so this fetch would work anonymously. It is
+      # authenticated anyway (#472) so it keeps working if the repository's
+      # visibility changes and is not subject to anonymous rate limits.
+      # The checkout above does not persist a credential, so this step authenticates
       # its one fetch with the job's read-only token through the environment,
       # never written to .git/config. It runs no repository script, and the
       # next step, which does, never has the token in its environment.
