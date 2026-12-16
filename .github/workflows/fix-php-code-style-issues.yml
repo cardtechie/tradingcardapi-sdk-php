@@ -61,6 +61,12 @@ jobs:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
+          # A tag push has no branch to commit back to; pushing to
+          # refs/heads/<tag> would create a stray branch.
+          if [ "${GITHUB_REF_TYPE:-branch}" != "branch" ]; then
+            echo "Not a branch push (${GITHUB_REF_TYPE}); skipping commit-back."
+            exit 0
+          fi
           if [ -z "$(git status --porcelain)" ]; then
             echo "No style fixes to commit."
             exit 0
