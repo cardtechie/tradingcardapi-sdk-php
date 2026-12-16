@@ -25,6 +25,12 @@
 #      collated CHANGELOG. Build and Release skips itself through its
 #      job-level guard instead.
 #
+# Build and Release runs this script with --no-push and no credential (#425).
+# Its separate publish job, which runs no repository script, checks the commit
+# touches only CHANGELOG.md and changelog.d/ and pushes it with the release
+# App token, so that token never reaches this script or anything it calls.
+# The script's own push is for manual runs only.
+#
 # A clean no-op (exit 0, nothing committed, release=false) when changelog.d/
 # holds no fragment, even if `## [Unreleased]` already has content. Refuses to run when CHANGELOG.md already has a `## [VERSION]`
 # section, so a re-run can never write the same version twice — UNLESS that

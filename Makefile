@@ -1,4 +1,4 @@
-.PHONY: help test test-version test-changelog changelog-collate test-coverage analyse format install up down shell status build ensure-running lint-md fix-md
+.PHONY: help test test-version test-changelog test-release-requirements changelog-collate test-coverage analyse format install up down shell status build ensure-running lint-md fix-md
 
 # Default target
 help: ## Show this help message
@@ -48,6 +48,9 @@ test-version: ## Run the build/version.sh regression harness (host bash, no Dock
 
 test-changelog: ## Run the changelog collation regression harness (host bash, no Docker)
 	@bash build/collate-changelog.test.sh
+
+test-release-requirements: ## Run the release-validation regression harness (host bash, no Docker)
+	@bash build/check-release-requirements.test.sh
 
 test-coverage: ## Run tests with coverage report
 	@make ensure-running
