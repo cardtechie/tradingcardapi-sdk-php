@@ -46,6 +46,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # The next step runs a repository script, so the token is not left in
+          # .git/config. The repo is public, so the base-ref fetch below needs no
+          # credential.
+          persist-credentials: false
 
       # Run the commit-back's own fragment validator (empty, heading-only,
       # headings, symlinks, names) so a bad fragment fails this PR instead of
