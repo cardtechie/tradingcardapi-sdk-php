@@ -1,1 +1,0 @@
-- **[Issue #472]** Authenticate the release workflow's fetch of main and carry the tested base through its jobs so first runs and dispatch reruns can publish.

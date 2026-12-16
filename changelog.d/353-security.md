@@ -1,2 +1,0 @@
-- **[Issue #353]** Refresh `composer.lock` to guzzlehttp/guzzle 7.16.1 and league/commonmark 2.10.7, clearing all 8 open Dependabot alerts.
-  - Lock-only change; published consumers resolve against `composer.json` constraints and are unaffected.

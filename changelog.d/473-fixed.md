@@ -1,1 +1,0 @@
-- **[Issue #473]** Run the release-validation version-section check on merge queue runs into main.

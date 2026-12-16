@@ -1,1 +1,0 @@
-- **[Issue #474]** Merge main into release/0.4.0 so the 0.4.0 release PR is no longer blocked by workflow trigger conflicts.

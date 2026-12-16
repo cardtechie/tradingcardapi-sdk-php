@@ -1,1 +1,0 @@
-- **[Issue #441]** Run the quality workflows on pull requests into release branches.

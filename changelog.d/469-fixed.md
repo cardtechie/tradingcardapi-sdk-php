@@ -1,1 +1,0 @@
-- **[Issue #469]** Run the changelog-fragment check on merge_group for every base branch so release and initiative branches can use a merge queue.

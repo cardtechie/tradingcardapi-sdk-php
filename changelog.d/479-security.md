@@ -1,1 +1,0 @@
-- **[Issue #479]** Stop the Release Validation checkout from persisting the workflow token in `.git/config`, and correct the #353 entry to the dependency versions actually shipped.

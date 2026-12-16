@@ -1,1 +1,0 @@
-- **[Issue #425]** Push the release changelog commit-back from a separate workflow job so the release token is never exposed to repository scripts.

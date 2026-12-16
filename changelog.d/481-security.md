@@ -1,1 +1,0 @@
-- **[Issue #481]** Stop persisting the checkout token in CI jobs that do not push, and scope the style-fix job's token to its push step.
