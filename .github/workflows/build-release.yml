@@ -124,6 +124,10 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.commit_back.outputs.release || steps.tip.outputs.release }}
       sha: ${{ steps.commit_back.outputs.sha }}
+      # The tested commit the commit-back sits on (#472). Usually github.sha,
+      # but on a workflow_dispatch run started on main's commit-back it is
+      # that commit-back's parent. The publish job checks it before use.
+      base: ${{ steps.tip.outputs.base }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,30 +140,75 @@ jobs:
           # (#425): the read-only default token, never persisted.
           persist-credentials: false
 
+      # The repository is private, so fetching main needs a credential (#472).
+      # The checkout above does not persist one, so this step authenticates
+      # its one fetch with the job's read-only token through the environment,
+      # never written to .git/config. It runs no repository script, and the
+      # next step, which does, never has the token in its environment.
+      - name: Fetch main
+        id: fetch_main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          basic_auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          # The runner masks the raw token, not its base64 form.
+          echo "::add-mask::${basic_auth}"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic_auth}"
+          git fetch --quiet origin main
+          echo "tip=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+
       # If main moved past the tested SHA, another merge landed while the tests
       # ran. Its own run is queued behind this one (concurrency group, never
       # cancelled) and releases everything pending, so this run stands down
-      # rather than release code that was never tested. The one exception is a
-      # rerun after this SHA's own commit-back landed: the tip is then that
-      # bot commit, touching only the changelog, and the release resumes from
-      # it (commit-changelog-back.sh re-validates the resume by content).
+      # rather than release code that was never tested. Two exceptions resume
+      # from a commit-back that already landed (commit-changelog-back.sh
+      # re-validates the resume by content):
+      # - a "re-run jobs" run of this SHA after its own commit-back landed:
+      #   the tip is that bot commit, touching only the changelog;
+      # - a workflow_dispatch run started on main's commit-back (#472): the
+      #   tip is this SHA, and this SHA is itself the commit-back.
+      # Every proceed path writes `base`, the tested commit the commit-back
+      # sits on. The bundle range and the publish job's parent check use it
+      # rather than GITHUB_SHA, which is the commit-back itself in the
+      # workflow_dispatch case.
       - name: Check main is still the tested commit
         id: tip
+        env:
+          TIP: ${{ steps.fetch_main.outputs.tip }}
         run: |
-          git fetch --quiet origin main
-          TIP=$(git rev-parse FETCH_HEAD)
-          if [[ "$TIP" == "$GITHUB_SHA" ]]; then
+          set -euo pipefail
+          [[ "$TIP" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::fetched main tip '$TIP' is not a commit id."; exit 1; }
+          is_collation_commit() {
+            bash build/commit-changelog-back.sh --is-collation-commit \
+              "$(git log -1 --format=%s "$1")" "$(git log -1 --format=%an "$1")"
+          }
+          proceed() {
+            [[ "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::tested base '$1' is not a commit id."; exit 1; }
+            echo "Tested base: $1"
+            echo "base=$1" >> "$GITHUB_OUTPUT"
             echo "proceed=true" >> "$GITHUB_OUTPUT"
             exit 0
+          }
+          if [[ "$TIP" == "$GITHUB_SHA" ]]; then
+            if is_collation_commit "$GITHUB_SHA"; then
+              read -r -a parents <<< "$(git rev-list --parents -n 1 "$GITHUB_SHA")"
+              if [[ ${#parents[@]} -ne 2 ]]; then
+                echo "::error::$GITHUB_SHA looks like a changelog commit-back but does not have exactly one parent."
+                exit 1
+              fi
+              echo "This run started on a changelog commit-back; resuming from it."
+              proceed "${parents[1]}"
+            fi
+            proceed "$GITHUB_SHA"
           fi
           TIP_PARENT=$(git rev-parse --verify --quiet "${TIP}^" || true)
-          if [[ "$TIP_PARENT" == "$GITHUB_SHA" ]] \
-            && bash build/commit-changelog-back.sh --is-collation-commit \
-              "$(git log -1 --format=%s "$TIP")" "$(git log -1 --format=%an "$TIP")"; then
+          if [[ "$TIP_PARENT" == "$GITHUB_SHA" ]] && is_collation_commit "$TIP"; then
             echo "Tip is this commit's own changelog commit-back; resuming from it."
             git checkout --quiet --detach "$TIP"
-            echo "proceed=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            proceed "$GITHUB_SHA"
           fi
           echo "::notice::main moved from the tested $GITHUB_SHA to $TIP while tests ran. Not releasing untested code; the queued run for $TIP releases what is pending."
           echo "proceed=false" >> "$GITHUB_OUTPUT"
@@ -200,11 +249,29 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # Hand the commit to the publish job as a bundle holding only the
-      # commit-back ($GITHUB_SHA..HEAD). On the resume path HEAD is the
-      # commit-back already on main; publishing it again is a no-op push.
+      # commit-back (BASE..HEAD, BASE being the tested base from the tip
+      # step, #472). On the resume paths HEAD is the commit-back already on
+      # main; publishing it again is a no-op push. The range must be exactly
+      # one commit on top of BASE: an empty range is refused by
+      # `git bundle create`, and anything wider is not a commit-back.
       - name: Bundle the commit-back
         if: steps.commit_back.outputs.release == 'true'
-        run: git bundle create "$RUNNER_TEMP/commit-back.bundle" "${GITHUB_SHA}..HEAD"
+        env:
+          BASE: ${{ steps.tip.outputs.base }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::tested base '$BASE' is not a commit id."; exit 1; }
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [[ "$HEAD_SHA" == "$BASE" ]]; then
+            echo "::error::HEAD is the tested base $BASE; there is no commit-back to bundle."
+            exit 1
+          fi
+          HEAD_PARENT=$(git rev-parse --verify --quiet "HEAD^" || true)
+          if [[ "$HEAD_PARENT" != "$BASE" ]]; then
+            echo "::error::HEAD $HEAD_SHA's parent is '$HEAD_PARENT', not the tested base $BASE."
+            exit 1
+          fi
+          git bundle create "$RUNNER_TEMP/commit-back.bundle" "${BASE}..HEAD"
 
       - name: Upload the commit-back bundle
         if: steps.commit_back.outputs.release == 'true'
@@ -242,12 +309,15 @@ jobs:
           private-key: ${{ secrets.CARDTECHIE_BOT_PRIVATE_KEY }}
           permission-contents: write
 
-      # Only the tested commit, as the base the bundle needs. Nothing from
-      # it is executed.
+      # Only the tested base, the prerequisite commit the bundle needs. It is
+      # the release job's `base` output rather than github.sha because on a
+      # workflow_dispatch run started on main's commit-back, github.sha is
+      # the commit-back itself (#472). The verify step below checks the base
+      # before anything is pushed. Nothing from it is executed.
       - name: Checkout tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.release.outputs.base }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -259,19 +329,26 @@ jobs:
 
       # The bundle came from a job that ran repository code, so it is checked
       # by content before anything is pushed: the commit must be exactly the
-      # collation commit-back for VERSION on top of the tested commit, and
+      # collation commit-back for VERSION on top of the tested base, and
       # touch nothing outside CHANGELOG.md and changelog.d/. That stops a
       # tampered script from getting a code change pushed past main's PR rule.
+      # The tested base (BASE) comes from that same job, so it is accepted in
+      # only two shapes (#472): BASE is github.sha (a first run, or a "re-run
+      # jobs" run whose tip is this SHA's commit-back), or the commit-back IS
+      # github.sha and BASE is its parent (a workflow_dispatch run started on
+      # main's commit-back, where pushing it again is a no-op).
       - name: Verify the commit-back
         id: verify
         env:
           VERSION: ${{ needs.release.outputs.version }}
           EXPECTED_SHA: ${{ needs.release.outputs.sha }}
+          BASE: ${{ needs.release.outputs.base }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "release version '$VERSION' is not X.Y.Z."
           [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "release sha '$EXPECTED_SHA' is not a commit id."
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || fail "tested base '$BASE' is not a commit id."
           BUNDLE="$RUNNER_TEMP/commit-back/commit-back.bundle"
           git bundle verify --quiet "$BUNDLE"
           git fetch --quiet --no-tags "$BUNDLE" HEAD
@@ -280,7 +357,10 @@ jobs:
 
           read -r -a parents <<< "$(git rev-list --parents -n 1 "$SHA")"
           [[ ${#parents[@]} -eq 2 ]] || fail "$SHA must have exactly one parent."
-          [[ "${parents[1]}" == "$GITHUB_SHA" ]] || fail "$SHA's parent is ${parents[1]}, not the tested $GITHUB_SHA."
+          [[ "${parents[1]}" == "$BASE" ]] || fail "$SHA's parent is ${parents[1]}, not the tested base $BASE."
+          if [[ "$BASE" != "$GITHUB_SHA" && "$SHA" != "$GITHUB_SHA" ]]; then
+            fail "tested base $BASE is not the triggering $GITHUB_SHA, and the commit-back $SHA is not $GITHUB_SHA either."
+          fi
 
           while IFS= read -r path; do
             [[ -z "$path" ]] && continue
@@ -288,7 +368,7 @@ jobs:
               CHANGELOG.md|changelog.d/*) ;;
               *) fail "$SHA touches '$path'; a commit-back may only touch CHANGELOG.md and changelog.d/." ;;
             esac
-          done < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" "$SHA")
+          done < <(git diff-tree --no-commit-id --name-only -r "$BASE" "$SHA")
 
           author=$(git log -1 --format=%an "$SHA")
           subject=$(git log -1 --format=%s "$SHA")
