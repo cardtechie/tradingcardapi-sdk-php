@@ -48,8 +48,8 @@ The SDK follows [Semantic Versioning 2.0.0](https://semver.org/):
 > **Only the `main` row is ever tagged.** Every other pattern in this table is a
 > *branch build identifier* — a label for CI artifacts and diagnostics. In
 > particular a `hotfix/*` string like `1.2.4-hotfix.securityfix.3` is never the
-> released version; when the hotfix merges to `main`, `build-release.yml` runs
-> `build/version.sh --branch=main` and tags whatever the `main` case emits.
+> released version; when the hotfix merges to `main`, `build-release.yml` derives
+> the version from the pending `changelog.d/` fragments and tags that.
 
 ## Build Scripts
 

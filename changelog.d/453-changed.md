@@ -1,0 +1,1 @@
+- **[Issue #453]** Add the merge_group trigger to the PR-check workflows, including the changelog-fragment check, so a merge queue can run them.
