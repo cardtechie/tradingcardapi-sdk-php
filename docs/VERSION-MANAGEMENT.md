@@ -202,6 +202,9 @@ auto-major while the package is `0.x`.
    with the fix, open a PR into `main`, and merge it. Build and Release
    collates and tags after merge.
 
+   The push to `main` triggers **Build and Release**, which tags the version
+   from the `main` case — not the `hotfix/*` build identifier.
+
 ## Makefile Commands
 
 ### Version Management

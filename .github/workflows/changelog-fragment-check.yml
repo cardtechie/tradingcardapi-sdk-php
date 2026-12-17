@@ -6,12 +6,16 @@ name: Changelog Fragment Check
 #
 # Escape hatch: add the `skip-changelog` label to opt a PR out of this gate
 # (e.g. release/collation PRs that remove fragments rather than adding one).
+#
+# Runs for pull requests and merge groups into every base branch, with no
+# branch filter on either trigger: ruleset 28810805 requires this check on
+# release/** and initiative/**, so a merge queue there would otherwise wait on
+# it forever (#469). A merge_group run has no PR to diff, so it validates the
+# merged tree's fragments and reports success on the presence check.
 on:
   pull_request:
-    branches: [main, develop]
     types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
-    branches: [main, develop]
     types: [checks_requested]
 
 permissions:
@@ -21,34 +25,51 @@ jobs:
   check-fragment:
     name: Check for changelog fragment
     runs-on: ubuntu-latest
+    env:
+      # The back-merge workflow's sync PR carries already-released history from
+      # main, so it needs no fragment (#422, #423). Require the develop base and the head repo to be
+      # this repository so a fork cannot bypass the gate by naming its branch alike.
+      IS_SYNC_PR: ${{ github.base_ref == 'develop' && github.head_ref == 'auto/sync-main-to-develop' && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - name: Skip when 'skip-changelog' label is present
         if: contains(github.event.pull_request.labels.*.name, 'skip-changelog')
         run: |
           echo "::notice::'skip-changelog' label present — skipping the changelog-fragment gate."
 
+      - name: Skip for the automated main-to-develop sync PR
+        if: ${{ env.IS_SYNC_PR == 'true' }}
+        run: |
+          echo "::notice::Automated back-merge sync PR — skipping the changelog-fragment gate."
+
       - name: Checkout code
-        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') && env.IS_SYNC_PR != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # The next step runs a repository script, so the token is not left in
+          # .git/config. The repo is public, so the base-ref fetch below needs no
+          # credential.
+          persist-credentials: false
 
       # Run the commit-back's own fragment validator (empty, heading-only,
       # headings, symlinks, names) so a bad fragment fails this PR instead of
       # the post-merge release. Runs for every PR, trivial or not, because any
-      # PR can add or edit a fragment.
+      # PR can add or edit a fragment, except the sync PR: it has no checkout,
+      # so build/commit-changelog-back.sh does not exist there.
       - name: Validate changelog.d fragment content
-        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') && env.IS_SYNC_PR != 'true' }}
         shell: bash
         run: bash build/commit-changelog-back.sh --check-fragments
 
       - name: Verify PR adds a changelog.d fragment
-        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') && env.IS_SYNC_PR != 'true' }}
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
-          if [[ "${{ github.event_name }}" == "merge_group" ]]; then
+          if [[ "$EVENT_NAME" == "merge_group" ]]; then
             echo "::notice::Merge group run: no pull request to diff; the fragment-presence check already ran on the PR."
             exit 0
           fi

@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+### Added
+
+- **[Issue #356]** Add a `Usage` resource exposing the caller's own rate-limit window via `GET /v1/user/usage`.
+  - The endpoint stays gated to interactive portal sessions until cardtechie/tradingcardapi-api#2342 ships, so `tc_` keys receive an `AuthenticationException` until then.
+- **[Issue #361]** Expose the rate-limit headers that ride on every API response via `TradingCardApi::rateLimit()` and a per-resource `getRateLimit()`.
+  - `RateLimitStatus::$resetAt` is a Unix timestamp, unlike `UsageResponse::$resetsAt`, which is an ISO-8601 string.
+
+### Changed
+
+- **[Issue #355]** Document that every stats figure is relative to the calling token's status posture.
+  - On the default `read:published` scope the API now returns `total == published` and `draft == 0`; no SDK field was added, removed or renamed.
+- **[Issue #359]** Document why `laravel/framework` is runtime-scoped in `composer.lock` and why Dependabot's `scope: runtime` on its transitive packages is a reporting artifact.
+  - Documentation only; `composer.json` and `composer.lock` are unchanged, and no relocation is possible from this repository.
+- **[Issue #388]** Sync main into develop: add the `auth_type` config example to the README and update the PHPStan baseline for the new `env()` call.
+- **[Issue #392]** Add the merge_group trigger to the PR-check workflows so a merge queue can run them.
+- **[Issue #436]** Document why Dependabot auto-merge keeps GITHUB_TOKEN and relies on the daily back-merge schedule to reach develop.
+- **[Issue #447]** Read the CardTechie bot App id from the `CARDTECHIE_BOT_APP_ID` org variable instead of the `CARDTECHIE_BOT` secret.
+
+### Fixed
+
+- **[Issue #349]** Stop sending the paginator-only `pageName` option as an API query parameter on every list endpoint.
+  - Outbound list URLs no longer carry `pageName=page`; any consumer asserting on the full query string will need its expectation updated.
+- **[Issue #351]** Remove the native `never` return type from `Models\Model::__call()` so Mockery can mock SDK model classes without a hard PHP fatal.
+  - The `@return never` docblock is retained, so PHPStan behaviour is unchanged; only the reflectable native type is dropped.
+- **[Issue #352]** Align the internal workflow resource and its DTOs with the routes and payload shapes the API actually serves.
+  - Breaking: `updateSetTodo()`, `flagForReview()`, and `resolveReview()` now take a set id as their first argument, since the canonical route is `PATCH /internal/sets/{set}/todos/{todo}`.
+- **[Issue #358]** Derive the Release Validation gate's expected version from `build/version.sh --branch=main` instead of the PR head ref, so `hotfix/*` and `develop` PRs to `main` are satisfiable by collating changelog fragments.
+  - The changelog-section check now applies only to release-shaped head refs (`release/*`, `develop`, `hotfix/*`); Dependabot and feature PRs to `main` are skipped explicitly, preserving today's behaviour.
+- **[Issue #422]** Skip fragment validation on the automated main-to-develop sync PR.
+- **[Issue #423]** Restore the back-merge of main into develop for merges made without a push event.
+- **[Issue #441]** Run the quality workflows on pull requests into release branches.
+- **[Issue #455]** Open and close a tracking issue for each back-merge sync PR.
+- **[Issue #469]** Run the changelog-fragment check on merge_group for every base branch so release and initiative branches can use a merge queue.
+- **[Issue #472]** Authenticate the release workflow's fetch of main and carry the tested base through its jobs so first runs and dispatch reruns can publish.
+- **[Issue #473]** Run the release-validation version-section check on merge queue runs into main.
+- **[Issue #474]** Merge main into release/0.4.0 so the 0.4.0 release PR is no longer blocked by workflow trigger conflicts.
+
+### Security
+
+- **[Issue #353]** Refresh `composer.lock` to guzzlehttp/guzzle 7.16.1 and league/commonmark 2.10.7, clearing all 8 open Dependabot alerts.
+  - Lock-only change; published consumers resolve against `composer.json` constraints and are unaffected.
+- **[Issue #417]** Bump Symfony yaml, http-foundation, http-kernel and routing to 7.4.23, clearing the 2026-11-04 advisories.
+  - Lock-only change; published consumers resolve against `composer.json` constraints and are unaffected.
+- **[Issue #425]** Push the release changelog commit-back from a separate workflow job so the release token is never exposed to repository scripts.
+- **[Issue #449]** Bump Symfony http-kernel, mailer and routing to 7.4.24 or later, clearing the 2026-11-25 advisories.
+  - Lock-only change; published consumers resolve against `composer.json` constraints and are unaffected.
+- **[Issue #479]** Stop the Release Validation checkout from persisting the workflow token in `.git/config`, and correct the #353 entry to the dependency versions actually shipped.
+- **[Issue #481]** Stop persisting the checkout token in CI jobs that do not push, and scope the style-fix job's token to its push step.
+
+## [0.3.9] - 2026-12-12
+
+### Changed
+
+- **[Issue #462]** Carry the merge_group trigger to the PR-check workflows on main.
+
 ## [0.3.8] - 2026-10-25
 
 ### Changed
@@ -604,7 +661,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Test matrix compatibility issues with Laravel 11+ and prefer-lowest strategy
 - PHPStan static analysis errors in ErrorResponseParser
 
-[Unreleased]: https://github.com/cardtechie/tradingcardapi-sdk-php/compare/0.3.8...HEAD
+[Unreleased]: https://github.com/cardtechie/tradingcardapi-sdk-php/compare/0.4.0...HEAD
+[0.4.0]: https://github.com/cardtechie/tradingcardapi-sdk-php/compare/0.3.9...0.4.0
+[0.3.9]: https://github.com/cardtechie/tradingcardapi-sdk-php/compare/0.3.8...0.3.9
 [0.3.8]: https://github.com/cardtechie/tradingcardapi-sdk-php/compare/0.3.7...0.3.8
 [0.3.7]: https://github.com/cardtechie/tradingcardapi-sdk-php/compare/0.3.6...0.3.7
 [0.3.6]: https://github.com/cardtechie/tradingcardapi-sdk-php/compare/0.3.5...0.3.6

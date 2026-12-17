@@ -20,6 +20,11 @@ Other workflows (`changelog-check.yml`, `changelog-fragment-check.yml`,
 pull requests, issues, or other events and are not part of the post-merge `main`
 path.
 
+`changelog-fragment-check.yml` runs on `pull_request` and `merge_group` for every
+base branch (no branch filter), so a merge queue on `release/**` or
+`initiative/**` gets the required check; on `merge_group` it reports success
+without a PR diff (#469).
+
 ## The prior double-matrix waste
 
 Before this change, every merge to `main` ran the **full test matrix twice**:
