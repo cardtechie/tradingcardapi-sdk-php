@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - On the default `read:published` scope the API now returns `total == published` and `draft == 0`; no SDK field was added, removed or renamed.
 - **[Issue #359]** Document why `laravel/framework` is runtime-scoped in `composer.lock` and why Dependabot's `scope: runtime` on its transitive packages is a reporting artifact.
   - Documentation only; `composer.json` and `composer.lock` are unchanged, and no relocation is possible from this repository.
-Sync main into develop: add the `auth_type` config example to the README and update the PHPStan baseline for the new `env()` call.
+- **[Issue #388]** Sync main into develop: add the `auth_type` config example to the README and update the PHPStan baseline for the new `env()` call.
 - **[Issue #392]** Add the merge_group trigger to the PR-check workflows so a merge queue can run them.
 - **[Issue #436]** Document why Dependabot auto-merge keeps GITHUB_TOKEN and relies on the daily back-merge schedule to reach develop.
 - **[Issue #447]** Read the CardTechie bot App id from the `CARDTECHIE_BOT_APP_ID` org variable instead of the `CARDTECHIE_BOT` secret.
