@@ -11,6 +11,7 @@ use CardTechie\TradingCardApiSdk\Exceptions\ConflictException;
 use CardTechie\TradingCardApiSdk\Exceptions\NetworkException;
 use CardTechie\TradingCardApiSdk\Exceptions\PlayerNotFoundException;
 use CardTechie\TradingCardApiSdk\Exceptions\RateLimitException;
+use CardTechie\TradingCardApiSdk\Exceptions\ResourceExistsException;
 use CardTechie\TradingCardApiSdk\Exceptions\ResourceNotFoundException;
 use CardTechie\TradingCardApiSdk\Exceptions\ServerException;
 use CardTechie\TradingCardApiSdk\Exceptions\SetNotFoundException;
@@ -166,6 +167,28 @@ class ErrorResponseParser
                 );
 
             case 409:
+                $resourceExists = $this->findResourceExistsError($apiErrors);
+                if ($resourceExists !== null) {
+                    $meta = isset($resourceExists['meta']) && is_array($resourceExists['meta'])
+                        ? $resourceExists['meta']
+                        : [];
+                    $links = isset($resourceExists['links']) && is_array($resourceExists['links'])
+                        ? $resourceExists['links']
+                        : [];
+
+                    return new ResourceExistsException(
+                        $message,
+                        409,
+                        $previous,
+                        $apiErrorCode ?? ResourceExistsException::API_CODE,
+                        $apiErrors,
+                        $context,
+                        $this->stringOrNull($meta['existing_id'] ?? null),
+                        $this->stringOrNull($meta['existing_type'] ?? null),
+                        $this->stringOrNull($links['about'] ?? null)
+                    );
+                }
+
                 return new ConflictException(
                     $message,
                     409,
@@ -326,6 +349,39 @@ class ErrorResponseParser
             504 => 'Gateway timeout',
             default => "HTTP {$statusCode} error"
         };
+    }
+
+    /**
+     * Find the first JSON:API error whose code marks a duplicate create
+     *
+     * @param  array<int, array<string, mixed>>  $apiErrors
+     * @return array<string, mixed>|null
+     */
+    private function findResourceExistsError(array $apiErrors): ?array
+    {
+        foreach ($apiErrors as $error) {
+            if (($error['code'] ?? null) === ResourceExistsException::API_CODE) {
+                return $error;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Normalise a scalar value to a string, or null when absent or non-scalar
+     */
+    private function stringOrNull(mixed $value): ?string
+    {
+        if (is_string($value) && $value !== '') {
+            return $value;
+        }
+
+        if (is_int($value)) {
+            return (string) $value;
+        }
+
+        return null;
     }
 
     /**

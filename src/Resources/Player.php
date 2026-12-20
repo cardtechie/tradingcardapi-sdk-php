@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace CardTechie\TradingCardApiSdk\Resources;
 
+use CardTechie\TradingCardApiSdk\Exceptions\ResourceExistsException;
 use CardTechie\TradingCardApiSdk\Models\Player as PlayerModel;
 use CardTechie\TradingCardApiSdk\Resources\Traits\ApiRequest;
 use CardTechie\TradingCardApiSdk\Response;
@@ -67,6 +68,7 @@ class Player
      * @return PlayerModel The created player
      *
      * @throws InvalidArgumentException
+     * @throws ResourceExistsException When the player already exists; getExistingId() returns the existing record's id
      */
     public function create(array $attributes = [], array $relationships = []): PlayerModel
     {

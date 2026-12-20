@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use CardTechie\TradingCardApiSdk\Exceptions\ResourceExistsException;
 use CardTechie\TradingCardApiSdk\Models\Team as TeamModel;
 use CardTechie\TradingCardApiSdk\Resources\Team;
 use GuzzleHttp\Client;
@@ -438,4 +439,28 @@ it('can get a specific deleted team by id', function () {
     expect($lastRequest->getUri()->getPath())->toBe('/v1/teams/123');
     expect($lastRequest->getUri()->getPath())->not->toContain('/deleted');
     expect(rawurldecode($lastRequest->getUri()->getQuery()))->toContain('include_trashed=true');
+});
+
+it('throws a resource exists exception with the existing id on a duplicate create', function () {
+    $this->mockHandler->append(
+        new GuzzleResponse(409, ['Content-Type' => 'application/vnd.api+json'], json_encode([
+            'errors' => [[
+                'status' => '409',
+                'code' => 'RESOURCE-EXISTS',
+                'title' => 'Resource already exists',
+                'detail' => 'A team with this name already exists.',
+                'meta' => ['existing_id' => 'team-123', 'existing_type' => 'teams'],
+                'links' => ['about' => 'https://api.example.com/v1/teams/team-123'],
+            ]],
+        ]))
+    );
+
+    try {
+        $this->teamResource->create(['name' => 'New York Yankees']);
+        $this->fail('Expected a ResourceExistsException');
+    } catch (ResourceExistsException $e) {
+        expect($e->getExistingId())->toBe('team-123');
+        expect($e->getExistingType())->toBe('teams');
+        expect($e->getHttpStatusCode())->toBe(409);
+    }
 });
