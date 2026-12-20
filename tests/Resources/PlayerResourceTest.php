@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
+use CardTechie\TradingCardApiSdk\Exceptions\ResourceExistsException;
 use CardTechie\TradingCardApiSdk\Models\Player as PlayerModel;
 use CardTechie\TradingCardApiSdk\Resources\Player;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Psr7\Request as GuzzleRequest;
 use GuzzleHttp\Psr7\Response as GuzzleResponse;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
@@ -587,4 +590,49 @@ it('can create a player with relationships', function () {
 
     expect($result)->toBeInstanceOf(PlayerModel::class);
     expect($result->id)->toBe('123');
+});
+
+it('throws a resource exists exception with the existing id on a duplicate create', function () {
+    $client = m::mock(Client::class);
+
+    $tokenResponse = new GuzzleResponse(200, [], json_encode([
+        'access_token' => 'test-token',
+        'token_type' => 'Bearer',
+    ]));
+
+    $conflictResponse = new GuzzleResponse(409, ['Content-Type' => 'application/vnd.api+json'], json_encode([
+        'errors' => [[
+            'status' => '409',
+            'code' => 'RESOURCE-EXISTS',
+            'title' => 'Resource already exists',
+            'detail' => 'A player with this name already exists.',
+            'meta' => ['existing_id' => 'player-456', 'existing_type' => 'players'],
+            'links' => ['about' => 'https://api.example.com/v1/players/player-456'],
+        ]],
+    ]));
+
+    $client->shouldReceive('request')
+        ->with('POST', '/oauth/token', m::type('array'))
+        ->once()
+        ->andReturn($tokenResponse);
+
+    $client->shouldReceive('request')
+        ->with('POST', '/v1/players', m::type('array'))
+        ->once()
+        ->andThrow(new ClientException(
+            '409 Conflict',
+            new GuzzleRequest('POST', '/v1/players'),
+            $conflictResponse
+        ));
+
+    $player = new Player($client);
+
+    try {
+        $player->create(['name' => 'Duplicate Player']);
+        $this->fail('Expected a ResourceExistsException');
+    } catch (ResourceExistsException $e) {
+        expect($e->getExistingId())->toBe('player-456');
+        expect($e->getExistingType())->toBe('players');
+        expect($e->getAboutLink())->toBe('https://api.example.com/v1/players/player-456');
+    }
 });

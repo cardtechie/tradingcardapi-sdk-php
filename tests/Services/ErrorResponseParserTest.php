@@ -8,6 +8,7 @@ use CardTechie\TradingCardApiSdk\Exceptions\CardNotFoundException;
 use CardTechie\TradingCardApiSdk\Exceptions\ConflictException;
 use CardTechie\TradingCardApiSdk\Exceptions\NetworkException;
 use CardTechie\TradingCardApiSdk\Exceptions\RateLimitException;
+use CardTechie\TradingCardApiSdk\Exceptions\ResourceExistsException;
 use CardTechie\TradingCardApiSdk\Exceptions\ResourceNotFoundException;
 use CardTechie\TradingCardApiSdk\Exceptions\ServerException;
 use CardTechie\TradingCardApiSdk\Exceptions\TradingCardApiException;
@@ -359,4 +360,93 @@ it('handles generic exceptions', function () {
     expect($exception->getMessage())->toBe('Unexpected error: Something went wrong');
     expect($exception->getApiErrorCode())->toBe('unexpected_error');
     expect($exception->getPrevious())->toBe($genericException);
+});
+
+it('parses a RESOURCE-EXISTS 409 as a resource exists exception', function () {
+    $response = new Response(409, ['Content-Type' => 'application/vnd.api+json'], json_encode([
+        'errors' => [[
+            'status' => '409',
+            'code' => 'RESOURCE-EXISTS',
+            'title' => 'Resource already exists',
+            'detail' => 'A team with this name already exists.',
+            'meta' => [
+                'existing_id' => 'team-123',
+                'existing_type' => 'teams',
+            ],
+            'links' => [
+                'about' => 'https://api.example.com/v1/teams/team-123',
+            ],
+        ]],
+    ]));
+    $request = new Request('POST', '/v1/teams');
+    $guzzleException = new ClientException('409 Conflict', $request, $response);
+
+    $exception = $this->parser->parseGuzzleException($guzzleException);
+
+    expect($exception)->toBeInstanceOf(ResourceExistsException::class);
+    expect($exception)->toBeInstanceOf(ConflictException::class);
+    expect($exception->getMessage())->toBe('A team with this name already exists.');
+    expect($exception->getHttpStatusCode())->toBe(409);
+    expect($exception->getApiErrorCode())->toBe('RESOURCE-EXISTS');
+    expect($exception->getExistingId())->toBe('team-123');
+    expect($exception->getExistingType())->toBe('teams');
+    expect($exception->getAboutLink())->toBe('https://api.example.com/v1/teams/team-123');
+});
+
+it('casts an integer existing id to a string', function () {
+    $response = new Response(409, [], json_encode([
+        'errors' => [[
+            'code' => 'RESOURCE-EXISTS',
+            'detail' => 'A player with this name already exists.',
+            'meta' => ['existing_id' => 42, 'existing_type' => 'players'],
+        ]],
+    ]));
+
+    $exception = $this->parser->parseHttpResponse($response);
+
+    expect($exception)->toBeInstanceOf(ResourceExistsException::class);
+    expect($exception->getExistingId())->toBe('42');
+    expect($exception->getAboutLink())->toBeNull();
+});
+
+it('parses a RESOURCE-EXISTS 409 without meta as a resource exists exception with null id', function () {
+    $response = new Response(409, [], json_encode([
+        'errors' => [[
+            'code' => 'RESOURCE-EXISTS',
+            'detail' => 'Resource already exists.',
+        ]],
+    ]));
+
+    $exception = $this->parser->parseHttpResponse($response);
+
+    expect($exception)->toBeInstanceOf(ResourceExistsException::class);
+    expect($exception->getExistingId())->toBeNull();
+    expect($exception->getExistingType())->toBeNull();
+    expect($exception->getAboutLink())->toBeNull();
+});
+
+it('keeps a 409 with a different code as a plain conflict exception', function () {
+    $response = new Response(409, [], json_encode([
+        'errors' => [[
+            'code' => 'VERSION-MISMATCH',
+            'detail' => 'The resource was modified.',
+            'meta' => ['existing_id' => 'ignored'],
+        ]],
+    ]));
+
+    $exception = $this->parser->parseHttpResponse($response);
+
+    expect($exception)->toBeInstanceOf(ConflictException::class);
+    expect($exception)->not->toBeInstanceOf(ResourceExistsException::class);
+});
+
+it('keeps a 409 with no error code as a plain conflict exception', function () {
+    $response = new Response(409, [], json_encode([
+        'message' => 'Resource already exists',
+    ]));
+
+    $exception = $this->parser->parseHttpResponse($response);
+
+    expect($exception)->toBeInstanceOf(ConflictException::class);
+    expect($exception)->not->toBeInstanceOf(ResourceExistsException::class);
 });

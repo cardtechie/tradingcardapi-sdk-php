@@ -11,6 +11,8 @@ TradingCardApiException
 ├── AuthenticationException (401)
 ├── AuthorizationException (403)
 ├── ValidationException (422)
+├── ConflictException (409)
+│   └── ResourceExistsException (duplicate create)
 ├── ResourceNotFoundException (404)
 │   ├── CardNotFoundException
 │   ├── PlayerNotFoundException
@@ -190,6 +192,36 @@ $setNotFound = SetNotFoundException::byName('1989 Upper Deck');
 // Generic factory methods  
 $resourceNotFound = ResourceNotFoundException::resource('card', '123');
 $endpointNotFound = ResourceNotFoundException::endpoint('/api/invalid');
+```
+
+### ConflictException (409) and ResourceExistsException
+
+`ConflictException` is thrown for any 409 Conflict response. When the API rejects a duplicate create (for example `POST /v1/teams` or `POST /v1/players` for a record that already exists) it returns a JSON:API error with code `RESOURCE-EXISTS`, and the SDK throws `ResourceExistsException` instead. It extends `ConflictException`, so existing `catch (ConflictException $e)` blocks still catch it.
+
+`ResourceExistsException` exposes the record that already exists:
+
+- `getExistingId()` - the existing resource's id (`meta.existing_id`), or `null` if the API did not send one
+- `getExistingType()` - its JSON:API type, e.g. `teams` or `players` (`meta.existing_type`)
+- `getAboutLink()` - a link to it (`links.about`)
+
+```php
+use CardTechie\TradingCardApiSdk\Exceptions\ConflictException;
+use CardTechie\TradingCardApiSdk\Exceptions\ResourceExistsException;
+
+try {
+    $team = $api->team()->create(['name' => 'New York Yankees']);
+} catch (ResourceExistsException $e) {
+    // The team already exists: reuse it instead of failing.
+    // getExistingId() is null when the API sent no meta, so guard it.
+    $existingId = $e->getExistingId();
+    if ($existingId === null) {
+        throw $e;
+    }
+    $team = $api->team()->get($existingId);
+} catch (ConflictException $e) {
+    // Any other conflict
+    Log::warning('Conflict creating team', $e->toArray());
+}
 ```
 
 ### RateLimitException (429)
