@@ -1,0 +1,1 @@
+- **[Issue #495]** Throw a typed `ResourceExistsException` carrying the existing record's id when creating a duplicate team or player.
