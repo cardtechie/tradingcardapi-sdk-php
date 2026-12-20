@@ -211,8 +211,13 @@ use CardTechie\TradingCardApiSdk\Exceptions\ResourceExistsException;
 try {
     $team = $api->team()->create(['name' => 'New York Yankees']);
 } catch (ResourceExistsException $e) {
-    // The team already exists: reuse it instead of failing
-    $team = $api->team()->get($e->getExistingId());
+    // The team already exists: reuse it instead of failing.
+    // getExistingId() is null when the API sent no meta, so guard it.
+    $existingId = $e->getExistingId();
+    if ($existingId === null) {
+        throw $e;
+    }
+    $team = $api->team()->get($existingId);
 } catch (ConflictException $e) {
     // Any other conflict
     Log::warning('Conflict creating team', $e->toArray());
