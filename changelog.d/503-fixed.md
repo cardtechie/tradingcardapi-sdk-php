@@ -1,0 +1,1 @@
+- **[Issue #503]** Send `getAuditLogs()` filters as nested `filter[<field>]` query keys so the API applies them.

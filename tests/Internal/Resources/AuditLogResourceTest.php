@@ -251,12 +251,16 @@ it('includes filter params in the query string', function () {
         'per_page' => 25,
     ]);
 
-    $uri = (string) $capturedRequest->getUri();
-    expect($uri)->toContain('auditable_type=Set');
-    expect($uri)->toContain('event_type=created');
-    expect($uri)->toContain('start_date=2026-04-01');
-    expect($uri)->toContain('end_date=2026-04-13');
-    expect($uri)->toContain('per_page=25');
+    parse_str($capturedRequest->getUri()->getQuery(), $query);
+    expect($query['filter'])->toBe([
+        'auditable_type' => 'Set',
+        'event_type' => 'created',
+        'start_date' => '2026-04-01',
+        'end_date' => '2026-04-13',
+    ]);
+    expect($query['per_page'])->toBe('25');
+    expect($query['page'])->toBe('1');
+    expect($query)->not->toHaveKeys(['auditable_type', 'event_type', 'start_date', 'end_date']);
 });
 
 it('includes agent_id filter in the query string', function () {
@@ -280,8 +284,90 @@ it('includes agent_id filter in the query string', function () {
 
     $resource->getAuditLogs(['agent_id' => 'agent-uuid-1']);
 
-    $uri = (string) $capturedRequest->getUri();
-    expect($uri)->toContain('agent_id=agent-uuid-1');
+    parse_str($capturedRequest->getUri()->getQuery(), $query);
+    expect($query['filter']['agent_id'])->toBe('agent-uuid-1');
+    expect($query)->not->toHaveKey('agent_id');
+});
+
+it('sends no filter key when no filters are passed', function () {
+    $capturedRequest = null;
+
+    $customHandler = new MockHandler([
+        new GuzzleResponse(200, [], json_encode([
+            'data' => [],
+            'meta' => ['pagination' => ['total' => 0, 'per_page' => 50, 'current_page' => 1]],
+        ])),
+    ]);
+
+    $middleware = Middleware::tap(function (RequestInterface $request) use (&$capturedRequest) {
+        $capturedRequest = $request;
+    });
+
+    $handlerStack = HandlerStack::create($customHandler);
+    $handlerStack->push($middleware);
+    $client = new Client(['handler' => $handlerStack]);
+    $resource = new AuditLog($client);
+
+    $resource->getAuditLogs();
+
+    parse_str($capturedRequest->getUri()->getQuery(), $query);
+    expect($query)->toBe(['per_page' => '50', 'page' => '1']);
+});
+
+it('passes a pre-nested filter array through and merges flat filter keys', function () {
+    $capturedRequest = null;
+
+    $customHandler = new MockHandler([
+        new GuzzleResponse(200, [], json_encode([
+            'data' => [],
+            'meta' => ['pagination' => ['total' => 0, 'per_page' => 50, 'current_page' => 1]],
+        ])),
+    ]);
+
+    $middleware = Middleware::tap(function (RequestInterface $request) use (&$capturedRequest) {
+        $capturedRequest = $request;
+    });
+
+    $handlerStack = HandlerStack::create($customHandler);
+    $handlerStack->push($middleware);
+    $client = new Client(['handler' => $handlerStack]);
+    $resource = new AuditLog($client);
+
+    $resource->getAuditLogs([
+        'filter' => ['auditable_type' => 'Set'],
+        'event_type' => 'created',
+    ]);
+
+    parse_str($capturedRequest->getUri()->getQuery(), $query);
+    expect($query['filter'])->toBe(['auditable_type' => 'Set', 'event_type' => 'created']);
+    expect($query)->not->toHaveKey('event_type');
+});
+
+it('keeps per_page and page flat alongside filters', function () {
+    $capturedRequest = null;
+
+    $customHandler = new MockHandler([
+        new GuzzleResponse(200, [], json_encode([
+            'data' => [],
+            'meta' => ['pagination' => ['total' => 0, 'per_page' => 10, 'current_page' => 2]],
+        ])),
+    ]);
+
+    $middleware = Middleware::tap(function (RequestInterface $request) use (&$capturedRequest) {
+        $capturedRequest = $request;
+    });
+
+    $handlerStack = HandlerStack::create($customHandler);
+    $handlerStack->push($middleware);
+    $client = new Client(['handler' => $handlerStack]);
+    $resource = new AuditLog($client);
+
+    $resource->getAuditLogs(['event_type' => 'created', 'per_page' => 10, 'page' => 2]);
+
+    parse_str($capturedRequest->getUri()->getQuery(), $query);
+    expect($query['per_page'])->toBe('10');
+    expect($query['page'])->toBe('2');
+    expect($query['filter'])->toBe(['event_type' => 'created']);
 });
 
 // --- createAuditEvent request shape ---

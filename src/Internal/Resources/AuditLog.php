@@ -29,6 +29,11 @@ class AuditLog
     /**
      * Retrieve a paginated list of audit logs with optional filters
      *
+     * Filter parameters (auditable_type, auditable_id, agent_id, event_type, start_date,
+     * end_date) are sent as nested `filter[<field>]` query keys, which is where the API
+     * reads them. Pagination parameters (per_page, page) stay flat. A pre-nested `filter`
+     * array is also accepted and merged with any flat filter keys.
+     *
      * @param  array<string, mixed>  $params  Filter parameters: auditable_type, auditable_id, agent_id, event_type, start_date, end_date, per_page, page
      * @return LengthAwarePaginator<int, mixed>
      *
@@ -43,7 +48,9 @@ class AuditLog
         $params = array_merge($defaultParams, $params);
         $pageName = $this->extractPageName($params);
 
-        $url = sprintf('/internal/audit-logs?%s', http_build_query($params));
+        $query = $this->nestFilters($params);
+
+        $url = sprintf('/internal/audit-logs?%s', http_build_query($query));
         $response = $this->makeRequest($url);
 
         // Handle missing meta information gracefully
@@ -57,6 +64,33 @@ class AuditLog
         $parsedResponse = Response::parse(json_encode($response));
 
         return new LengthAwarePaginator($parsedResponse, $totalPages, $perPage, $page, $options);
+    }
+
+    /**
+     * Move every non-pagination key under a `filter` array, as the API expects.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    private function nestFilters(array $params): array
+    {
+        $query = [];
+        $filter = isset($params['filter']) && is_array($params['filter']) ? $params['filter'] : [];
+        unset($params['filter']);
+
+        foreach ($params as $key => $value) {
+            if ($key === 'per_page' || $key === 'page') {
+                $query[$key] = $value;
+            } else {
+                $filter[$key] = $value;
+            }
+        }
+
+        if ($filter !== []) {
+            $query['filter'] = $filter;
+        }
+
+        return $query;
     }
 
     /**
