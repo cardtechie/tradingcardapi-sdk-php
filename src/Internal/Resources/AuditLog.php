@@ -71,7 +71,8 @@ class AuditLog
         $request = [
             'json' => [
                 'data' => [
-                    'type' => 'audit-logs',
+                    // Must match AuditLogRequest's `in:audit_logs` rule in tradingcardapi-api.
+                    'type' => 'audit_logs',
                 ],
             ],
         ];

@@ -31,7 +31,7 @@ class AuditLogSchema extends BaseSchema
     private function getAuditLogSpecificRules(): array
     {
         return [
-            'data.type' => 'required|string|in:audit-logs,audit-log',
+            'data.type' => 'required|string|in:audit_logs,audit-logs,audit-log',
             'data.attributes.auditable_type' => 'sometimes|string|nullable',
             'data.attributes.auditable_id' => 'sometimes|string|nullable',
             'data.attributes.event_type' => 'sometimes|string|nullable',
@@ -66,7 +66,7 @@ class AuditLogSchema extends BaseSchema
     private function getAuditLogCollectionSpecificRules(): array
     {
         return [
-            'data.*.type' => 'required|string|in:audit-logs,audit-log',
+            'data.*.type' => 'required|string|in:audit_logs,audit-logs,audit-log',
             'data.*.attributes.auditable_type' => 'sometimes|string|nullable',
             'data.*.attributes.auditable_id' => 'sometimes|string|nullable',
             'data.*.attributes.event_type' => 'sometimes|string|nullable',

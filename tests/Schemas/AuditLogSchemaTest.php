@@ -27,7 +27,7 @@ it('provides validation rules for single audit log response', function () {
     expect($rules)->toHaveKey('data.attributes.updated_at');
 
     // Should enforce audit-log type
-    expect($rules['data.type'])->toContain('in:audit-logs,audit-log');
+    expect($rules['data.type'])->toContain('in:audit_logs,audit-logs,audit-log');
 });
 
 it('validates valid audit log response successfully', function () {
@@ -114,7 +114,7 @@ it('provides validation rules for audit log collection response', function () {
     // Should have audit-log-specific collection rules
     expect($rules)->toHaveKey('data.*.attributes.auditable_type');
     expect($rules)->toHaveKey('data.*.attributes.event_type');
-    expect($rules['data.*.type'])->toContain('in:audit-logs,audit-log');
+    expect($rules['data.*.type'])->toContain('in:audit_logs,audit-logs,audit-log');
 });
 
 it('validates audit log collection response successfully', function () {
@@ -161,5 +161,36 @@ it('validates audit log collection response successfully', function () {
     ];
 
     $validator = Validator::make($auditLogCollection, $schema->getCollectionRules());
+    expect($validator->passes())->toBeTrue();
+});
+
+it('validates a single audit_logs response as returned by the API (#501)', function () {
+    $schema = new AuditLogSchema;
+
+    $data = [
+        'data' => [
+            'id' => '501',
+            'type' => 'audit_logs',
+            'attributes' => [
+                'event_type' => 'created',
+            ],
+        ],
+    ];
+
+    $validator = Validator::make($data, $schema->getRules());
+    expect($validator->passes())->toBeTrue();
+});
+
+it('validates an audit_logs collection response as returned by the API (#501)', function () {
+    $schema = new AuditLogSchema;
+
+    $data = [
+        'data' => [
+            ['id' => '1', 'type' => 'audit_logs', 'attributes' => ['event_type' => 'created']],
+            ['id' => '2', 'type' => 'audit_logs', 'attributes' => ['event_type' => 'updated']],
+        ],
+    ];
+
+    $validator = Validator::make($data, $schema->getCollectionRules());
     expect($validator->passes())->toBeTrue();
 });

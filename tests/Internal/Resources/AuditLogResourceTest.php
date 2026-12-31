@@ -41,7 +41,7 @@ it('can get a list of audit logs', function () {
         new GuzzleResponse(200, [], json_encode([
             'data' => [
                 [
-                    'type' => 'audit-logs',
+                    'type' => 'audit_logs',
                     'id' => '1',
                     'attributes' => [
                         'auditable_type' => 'Set',
@@ -96,7 +96,7 @@ it('can create an audit event', function () {
     $this->mockHandler->append(
         new GuzzleResponse(200, [], json_encode([
             'data' => [
-                'type' => 'audit-logs',
+                'type' => 'audit_logs',
                 'id' => '1',
                 'attributes' => [
                     'auditable_type' => 'Set',
@@ -127,7 +127,7 @@ it('uses /internal/audit-logs URL for createAuditEvent', function () {
     $customHandler = new MockHandler([
         new GuzzleResponse(200, [], json_encode([
             'data' => [
-                'type' => 'audit-logs',
+                'type' => 'audit_logs',
                 'id' => '99',
                 'attributes' => ['event_type' => 'manual_review'],
             ],
@@ -154,7 +154,7 @@ it('returns paginator with correct total, perPage, and currentPage from meta', f
         new GuzzleResponse(200, [], json_encode([
             'data' => [
                 [
-                    'type' => 'audit-logs',
+                    'type' => 'audit_logs',
                     'id' => '1',
                     'attributes' => ['event_type' => 'created'],
                 ],
@@ -181,8 +181,8 @@ it('falls back to count-based totals when meta is absent', function () {
     $this->mockHandler->append(
         new GuzzleResponse(200, [], json_encode([
             'data' => [
-                ['type' => 'audit-logs', 'id' => '1', 'attributes' => ['event_type' => 'created']],
-                ['type' => 'audit-logs', 'id' => '2', 'attributes' => ['event_type' => 'updated']],
+                ['type' => 'audit_logs', 'id' => '1', 'attributes' => ['event_type' => 'created']],
+                ['type' => 'audit_logs', 'id' => '2', 'attributes' => ['event_type' => 'updated']],
             ],
         ]))
     );
@@ -292,7 +292,7 @@ it('builds the correct JSON:API envelope for createAuditEvent with attributes', 
     $customHandler = new MockHandler([
         new GuzzleResponse(200, [], json_encode([
             'data' => [
-                'type' => 'audit-logs',
+                'type' => 'audit_logs',
                 'id' => '99',
                 'attributes' => ['event_type' => 'manual_review'],
             ],
@@ -311,7 +311,7 @@ it('builds the correct JSON:API envelope for createAuditEvent with attributes', 
     $resource->createAuditEvent(['event_type' => 'manual_review', 'auditable_id' => 'set-1']);
 
     $body = json_decode((string) $capturedRequest->getBody(), true);
-    expect($body['data']['type'])->toBe('audit-logs');
+    expect($body['data']['type'])->toBe('audit_logs');
     expect($body['data']['attributes'])->toBe(['event_type' => 'manual_review', 'auditable_id' => 'set-1']);
 });
 
@@ -320,7 +320,7 @@ it('omits attributes key from JSON:API envelope when createAuditEvent is called 
 
     $customHandler = new MockHandler([
         new GuzzleResponse(200, [], json_encode([
-            'data' => ['type' => 'audit-logs', 'id' => '1', 'attributes' => []],
+            'data' => ['type' => 'audit_logs', 'id' => '1', 'attributes' => []],
         ])),
     ]);
 
@@ -336,8 +336,52 @@ it('omits attributes key from JSON:API envelope when createAuditEvent is called 
     $resource->createAuditEvent();
 
     $body = json_decode((string) $capturedRequest->getBody(), true);
-    expect($body['data']['type'])->toBe('audit-logs');
+    expect($body['data']['type'])->toBe('audit_logs');
     expect($body['data'])->not->toHaveKey('attributes');
+});
+
+// --- createAuditEvent API contract (#501) ---
+
+it('sends the audit_logs type the API AuditLogRequest accepts and parses the 201 response under strict validation', function () {
+    // tradingcardapi-api's AuditLogRequest validates `data.type` as `in:audit_logs`,
+    // and AuditLogController returns the created resource with type `audit_logs`.
+    $this->app['config']->set('tradingcardapi.validation', [
+        'enabled' => true,
+        'strict_mode' => true,
+        'log_validation_errors' => false,
+    ]);
+
+    $capturedRequest = null;
+
+    $customHandler = new MockHandler([
+        new GuzzleResponse(201, [], json_encode([
+            'data' => [
+                'type' => 'audit_logs',
+                'id' => '501',
+                'attributes' => [
+                    'auditable_type' => 'Set',
+                    'auditable_id' => 'set-123',
+                    'event_type' => 'sync',
+                ],
+            ],
+        ])),
+    ]);
+
+    $middleware = Middleware::tap(function (RequestInterface $request) use (&$capturedRequest) {
+        $capturedRequest = $request;
+    });
+
+    $handlerStack = HandlerStack::create($customHandler);
+    $handlerStack->push($middleware);
+    $client = new Client(['handler' => $handlerStack]);
+    $resource = new AuditLog($client);
+
+    $result = $resource->createAuditEvent(['event_type' => 'sync']);
+
+    $body = json_decode((string) $capturedRequest->getBody(), true);
+    expect($body['data']['type'])->toBe('audit_logs');
+    expect($result)->toBeInstanceOf(AuditLogModel::class);
+    expect($result->id)->toBe('501');
 });
 
 it('throws AuthenticationException when getAuditLogs receives a 401', function () {
