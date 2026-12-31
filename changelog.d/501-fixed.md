@@ -1,0 +1,1 @@
+- **[Issue #501]** Send the `audit_logs` JSON:API type from `createAuditEvent()` and accept it in audit-log responses, so the API no longer rejects created audit events.
